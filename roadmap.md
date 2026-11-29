@@ -1,5 +1,11 @@
 # Roadmap — Custom Domains V2: provisionamento automático Cloudflare + ingress multi-hostname
 
+## Fase 5.2 — Revisão final da autorização de envio de pagador — 2026-11-29
+
+- [x] Proposta complementar corrigida pontualmente: lease/validade após locks, recuperação administrativa pré-envio, reconciliação inconclusiva, identidade na reutilização e integridade do payload.
+- [x] 84 verificações aprovadas (47 anteriores + 37 novas), incluindo expiração durante espera real por lock; regressões Fase 5.1 (87), Fases 1/3 e complementar (48) aprovadas em PostgreSQL descartável, sem chamadas Asaas.
+- [x] SQL integral, SHA-256, diferenças, resultados e rollback preparados para apresentação; nada aplicado e nenhuma autorização operacional concedida. Banco real sem tabela/claim/recuperação 5.2; Fases 5.2 real e 6 bloqueadas.
+
 ## Fase 5.1 — Pagadores Asaas: verificação prévia — 2026-11-28
 
 - [x] Publicação da Fase 4.2 confirmada (28/11 01:52:23 UTC, sem alterações pendentes); domínio oficial HTTP 200 e bundle contém o título refinado; inspeção autenticada não repetida.

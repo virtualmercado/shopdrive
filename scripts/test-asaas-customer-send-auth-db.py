@@ -7,6 +7,7 @@ import importlib.util
 import json
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -66,7 +67,15 @@ def claim(c, auth_id, doc='52998224725', payload_hash=HASH_OK, actor=MASTER, tok
 def complete(c, provider='cus_fixture1', count=1, doc='52998224725', token=None, ref=None):
     return json.loads(base.sql(
         f"SELECT public.complete_asaas_customer_reservation('{MASTER}','{STORE}','sandbox','{ACCOUNT}',"
-        f"{q(c['customerId'])},{q(token or c['attemptToken'])},{q(ref or c['externalReference'])},{q(doc)},{q(provider)},{count});"
+        f"{q(c['customerId'])},{q(token or c['attemptToken'])},{q(ref or c['externalReference'])},{q(doc)},{q(provider)},{q(count)});"
+    ))
+
+
+def recover(c, doc, token=None, ref=None, admin=MASTER, actor=MASTER):
+    return json.loads(base.sql(
+        f"SET LOCAL request.jwt.claim.sub = '{admin}'; "
+        f"SELECT public.admin_recover_asaas_customer_reservation('{STORE}','sandbox','{ACCOUNT}',"
+        f"{q(c['customerId'])},'{actor}',{q(doc)},{q(ref or c['externalReference'])},{q(token or c['attemptToken'])});"
     ))
 
 
@@ -185,7 +194,90 @@ def main():
     check(base.sql(f"SELECT reservation_state='blocked' AND last_error_code='MULTIPLE_MATCHES' FROM public.store_asaas_customers WHERE id='{c3['customerId']}';") == 't')
     check(complete(c3, doc='39053344705', count=1, provider='cus_dup')['state'] == 'administrative_review_required')
     check(base.sql("SELECT count(*) FROM public.store_charges;") == '0')
-    print(f'ALL ASAAS PHASE 5.2 SEND AUTH DB CHECKS PASSED ({CHECKS} checks; 8 concurrent claims; localhost only)')
+
+    # 11. Expired pre-send reservation: no automatic renewal; explicit recovery preserves identity,
+    # rotates fencing, invalidates old authorization and never recovers a sent/unknown attempt.
+    c4 = reserve('40000000001')
+    check(base.sql(f"SELECT lease_expires_at > clock_timestamp()+interval '14 minutes' FROM public.store_asaas_customers WHERE id='{c4['customerId']}';") == 't')
+    auth4 = authorize(c4, doc='40000000001')
+    check(base.sql(f"SELECT c.lease_expires_at=a.expires_at FROM public.store_asaas_customers c JOIN public.asaas_customer_send_authorizations a ON a.store_asaas_customer_id=c.id WHERE c.id='{c4['customerId']}' AND a.id='{auth4['authorizationId']}';") == 't')
+    base.sql(f"UPDATE public.store_asaas_customers SET lease_expires_at=clock_timestamp()-interval '1 second' WHERE id='{c4['customerId']}';")
+    check(claim(c4, auth4['authorizationId'], doc='40000000001')['state'] == 'recovery_required')
+    check(base.sql(f"SELECT consumed_at IS NULL AND enabled FROM public.asaas_customer_send_authorizations WHERE id='{auth4['authorizationId']}';") == 't')
+    fail(f"SET LOCAL request.jwt.claim.sub = '{MASTER}'; SELECT public.admin_authorize_asaas_customer_send('{STORE}','sandbox','{ACCOUNT}','{c4['customerId']}','{MASTER}','40000000001','{c4['externalReference']}','{c4['attemptToken']}','{HASH_OK}',now()+interval '10 minutes');", 'ASAAS_CUSTOMER_INVALID_AUTHORIZATION')
+    original_ref4 = c4['externalReference']
+    original_token4 = c4['attemptToken']
+    c4 = recover(c4, doc='40000000001')
+    check(c4['state'] == 'recovered' and c4['externalReference'] == original_ref4 and c4['attemptToken'] != original_token4)
+    check(base.sql(f"SELECT NOT enabled AND consumed_at IS NULL FROM public.asaas_customer_send_authorizations WHERE id='{auth4['authorizationId']}';") == 't')
+    fail(f"SET LOCAL request.jwt.claim.sub = '{MASTER}'; SELECT public.admin_recover_asaas_customer_reservation('{STORE}','sandbox','{ACCOUNT}','{c4['customerId']}','{MASTER}','40000000001','{original_ref4}','{original_token4}');", 'ASAAS_CUSTOMER_RECOVERY_BLOCKED')
+    auth4_fresh = authorize(c4, doc='40000000001')
+    check(claim(c4, auth4_fresh['authorizationId'], doc='40000000001')['state'] == 'claimed')
+    fail(f"SET LOCAL request.jwt.claim.sub = '{MASTER}'; SELECT public.admin_recover_asaas_customer_reservation('{STORE}','sandbox','{ACCOUNT}','{c4['customerId']}','{MASTER}','40000000001','{c4['externalReference']}','{c4['attemptToken']}');", 'ASAAS_CUSTOMER_RECOVERY_BLOCKED')
+    check(claim(c4, auth4_fresh['authorizationId'], doc='40000000001')['state'] == 'reconciliation_required')
+    check(base.sql(f"SELECT public.record_asaas_customer_unknown('{MASTER}','{STORE}','sandbox','{ACCOUNT}','{c4['customerId']}','{c4['attemptToken']}');") == 't')
+    fail(f"SET LOCAL request.jwt.claim.sub = '{MASTER}'; SELECT public.admin_recover_asaas_customer_reservation('{STORE}','sandbox','{ACCOUNT}','{c4['customerId']}','{MASTER}','40000000001','{c4['externalReference']}','{c4['attemptToken']}');", 'ASAAS_CUSTOMER_RECOVERY_BLOCKED')
+
+    # 12. Authorization expires while claim waits for its row lock: post-lock clock blocks sending.
+    c5 = reserve('40000000002')
+    auth5 = authorize(c5, doc='40000000002', ttl="interval '2 seconds'")
+    def hold_authorization_lock():
+        base.sql(f"BEGIN; SELECT 1 FROM public.asaas_customer_send_authorizations WHERE id='{auth5['authorizationId']}' FOR UPDATE; SELECT pg_sleep(3); COMMIT;")
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        holder = pool.submit(hold_authorization_lock)
+        time.sleep(0.3)
+        locked_result = claim(c5, auth5['authorizationId'], doc='40000000002')
+        holder.result()
+    check(locked_result['state'] == 'send_not_authorized')
+    check(base.sql(f"SELECT reservation_state='reserved' AND send_started_at IS NULL FROM public.store_asaas_customers WHERE id='{c5['customerId']}';") == 't')
+    check(base.sql(f"SELECT consumed_at IS NULL AND enabled FROM public.asaas_customer_send_authorizations WHERE id='{auth5['authorizationId']}';") == 't')
+
+    # 13. Empty and incomplete reconciliation remain unknown/read-only, then exact original evidence links.
+    c6 = reserve('40000000003')
+    auth6 = authorize(c6, doc='40000000003')
+    check(claim(c6, auth6['authorizationId'], doc='40000000003')['state'] == 'claimed')
+    check(complete(c6, doc='40000000003', count=0)['state'] == 'reconciliation_required')
+    check(base.sql(f"SELECT reservation_state='unknown' AND last_error_code='RESULT_UNKNOWN' AND asaas_customer_id IS NULL FROM public.store_asaas_customers WHERE id='{c6['customerId']}';") == 't')
+    check(complete(c6, doc='40000000003', count=None)['state'] == 'reconciliation_required')
+    check(claim(c6, auth6['authorizationId'], doc='40000000003')['state'] == 'reconciliation_required')
+    check(complete(c6, doc='40000000003', provider='cus_recovered01', count=1)['state'] == 'linked')
+    check(complete(c6, doc='40000000003', provider='cus_recovered01', count=1)['state'] == 'existing')
+
+    # 14. Linked reuse requires exact attempt/document/reference, needs no fresh authorization,
+    # and never exposes the provider ID on divergence.
+    reused = claim(c6, None, doc='40000000003', payload_hash=None)
+    check(reused['state'] == 'existing' and reused['asaasCustomerId'] == 'cus_recovered01')
+    divergent_linked = claim(c6, None, doc='40000000099', payload_hash=None)
+    check(divergent_linked['state'] == 'identity_conflict' and 'asaasCustomerId' not in divergent_linked)
+    divergent_ref = claim(c6, None, doc='40000000003', payload_hash=None, ref='sd_customer_' + OTHER)
+    check(divergent_ref['state'] == 'identity_conflict' and 'asaasCustomerId' not in divergent_ref)
+
+    # 15. Multiple matches and cadastral divergence after sending are definitive administrative blocks.
+    c7 = reserve('40000000004')
+    auth7 = authorize(c7, doc='40000000004')
+    check(claim(c7, auth7['authorizationId'], doc='40000000004')['state'] == 'claimed')
+    check(complete(c7, doc='40000000004', count=2, provider='cus_multiple')['state'] == 'reconciliation_required')
+    check(base.sql(f"SELECT reservation_state='blocked' AND last_error_code='MULTIPLE_MATCHES' FROM public.store_asaas_customers WHERE id='{c7['customerId']}';") == 't')
+    c8 = reserve('40000000005')
+    auth8 = authorize(c8, doc='40000000005')
+    check(claim(c8, auth8['authorizationId'], doc='40000000005')['state'] == 'claimed')
+    check(complete(c8, doc='40000000099', count=1, provider='cus_wrong_identity')['state'] == 'reconciliation_required')
+    check(base.sql(f"SELECT reservation_state='blocked' AND last_error_code='IDENTITY_CONFLICT' AND asaas_customer_id IS NULL FROM public.store_asaas_customers WHERE id='{c8['customerId']}';") == 't')
+
+    # 16. Deterministic server payload bytes: changing one field changes SHA-256 and cannot claim.
+    canonical_payload = json.dumps({'cpfCnpj': '40000000006', 'externalReference': 'sd_customer_fixed', 'name': 'Cliente Homologacao Asaas SD 01', 'notificationDisabled': True}, sort_keys=True, separators=(',', ':')).encode()
+    altered_payload = json.dumps({'cpfCnpj': '40000000006', 'externalReference': 'sd_customer_fixed', 'name': 'Cliente Homologacao Asaas SD 02', 'notificationDisabled': True}, sort_keys=True, separators=(',', ':')).encode()
+    payload_hash = hashlib.sha256(canonical_payload).hexdigest()
+    altered_hash = hashlib.sha256(altered_payload).hexdigest()
+    check(payload_hash != altered_hash)
+    c9 = reserve('40000000006')
+    auth9 = authorize(c9, doc='40000000006', payload_hash=payload_hash)
+    check(claim(c9, auth9['authorizationId'], doc='40000000006', payload_hash=altered_hash)['state'] == 'send_not_authorized')
+    check(base.sql(f"SELECT consumed_at IS NULL AND enabled FROM public.asaas_customer_send_authorizations WHERE id='{auth9['authorizationId']}';") == 't')
+    check(claim(c9, auth9['authorizationId'], doc='40000000006', payload_hash=payload_hash)['state'] == 'claimed')
+
+    check(base.sql("SELECT count(*) FROM public.store_charges;") == '0')
+    print(f'ALL ASAAS PHASE 5.2 SEND AUTH DB CHECKS PASSED ({CHECKS} checks; 8 concurrent claims; post-lock expiry; localhost only)')
 
 
 if __name__ == '__main__':
