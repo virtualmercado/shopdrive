@@ -319,6 +319,75 @@ export type Database = {
           },
         ]
       }
+      asaas_customer_send_authorizations: {
+        Row: {
+          actor_id: string
+          attempt_token: string
+          authorized_by: string
+          consumed_at: string | null
+          cpf_cnpj_normalized: string
+          created_at: string
+          enabled: boolean
+          environment: string
+          expires_at: string
+          external_reference: string
+          id: string
+          payload_hash: string
+          store_asaas_account_id: string
+          store_asaas_customer_id: string
+          store_id: string
+        }
+        Insert: {
+          actor_id: string
+          attempt_token: string
+          authorized_by: string
+          consumed_at?: string | null
+          cpf_cnpj_normalized: string
+          created_at?: string
+          enabled?: boolean
+          environment: string
+          expires_at: string
+          external_reference: string
+          id?: string
+          payload_hash: string
+          store_asaas_account_id: string
+          store_asaas_customer_id: string
+          store_id: string
+        }
+        Update: {
+          actor_id?: string
+          attempt_token?: string
+          authorized_by?: string
+          consumed_at?: string | null
+          cpf_cnpj_normalized?: string
+          created_at?: string
+          enabled?: boolean
+          environment?: string
+          expires_at?: string
+          external_reference?: string
+          id?: string
+          payload_hash?: string
+          store_asaas_account_id?: string
+          store_asaas_customer_id?: string
+          store_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "asaas_customer_send_auth_account_fkey"
+            columns: ["store_asaas_account_id", "store_id", "environment"]
+            isOneToOne: false
+            referencedRelation: "store_asaas_accounts"
+            referencedColumns: ["id", "store_id", "environment"]
+          },
+          {
+            foreignKeyName: "asaas_customer_send_authorizations_store_asaas_customer_id_fkey"
+            columns: ["store_asaas_customer_id"]
+            isOneToOne: false
+            referencedRelation: "store_asaas_customers"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       asaas_subaccount_creation_authorizations: {
         Row: {
           actor_id: string
@@ -9645,6 +9714,21 @@ export type Database = {
         Args: { p_brand_account_id: string; p_template_id: string }
         Returns: undefined
       }
+      admin_authorize_asaas_customer_send: {
+        Args: {
+          p_account_id: string
+          p_actor_id: string
+          p_attempt_token: string
+          p_customer_id: string
+          p_document: string
+          p_environment: string
+          p_expires_at: string
+          p_external_reference: string
+          p_payload_hash: string
+          p_store_id: string
+        }
+        Returns: Json
+      }
       admin_authorize_asaas_subaccount_creation: {
         Args: { p_actor_id: string; p_expires_at: string; p_store_id: string }
         Returns: Json
@@ -9802,6 +9886,19 @@ export type Database = {
       admin_publish_contract_version: {
         Args: { p_set_current?: boolean; p_version_id: string }
         Returns: string
+      }
+      admin_recover_asaas_customer_reservation: {
+        Args: {
+          p_account_id: string
+          p_actor_id: string
+          p_attempt_token: string
+          p_customer_id: string
+          p_document: string
+          p_environment: string
+          p_external_reference: string
+          p_store_id: string
+        }
+        Returns: Json
       }
       admin_restore_email_campaign: {
         Args: { p_campaign_id: string }
@@ -10074,6 +10171,21 @@ export type Database = {
       }
       check_media_file_usage: { Args: { file_id: string }; Returns: boolean }
       check_order_rate_limit: { Args: { client_ip: string }; Returns: boolean }
+      claim_asaas_customer_send: {
+        Args: {
+          p_account_id: string
+          p_actor: string
+          p_attempt_token: string
+          p_authorization_id: string
+          p_customer_id: string
+          p_document: string
+          p_environment: string
+          p_external_reference: string
+          p_payload_hash: string
+          p_store_id: string
+        }
+        Returns: Json
+      }
       claim_brand_network_report_send: {
         Args: { p_queue_id: string }
         Returns: Json

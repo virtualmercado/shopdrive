@@ -1,4 +1,4 @@
-// Phase 5.1: local preparation only. No provider transport or credential access.
+// Local preparation plus an injected operational path; deployed execution stays blocked.
 import { isUuid, normalizeInstitutionalEmail, validCpf, validCnpj } from "../_shared/asaasSubaccount.ts";
 
 export const CUSTOMER_STORE = "323c7e89-7d28-492f-b3bc-be9f7f014bf0";
@@ -13,6 +13,7 @@ export interface LocalCustomer {
   state: string; providerId: string | null; externalReference: string; sent: boolean;
 }
 export interface CustomerDeps {
+  operations?: { enabled: boolean; run: (actor: string, input: Record<string, unknown>) => Promise<Record<string, unknown>> };
   getUserId: (jwt: string) => Promise<string | null>;
   isAdmin: (actor: string) => Promise<boolean>;
   accountId: () => Promise<string | null>;
@@ -104,8 +105,18 @@ export async function handleAsaasManageCustomer(req: Request, deps: CustomerDeps
   if (input.environment !== "sandbox") return rejected(403, "ASAAS_CUSTOMER_ENVIRONMENT_BLOCKED");
   if (input.storeId !== CUSTOMER_STORE) return rejected(403, "ASAAS_CUSTOMER_SCOPE_BLOCKED");
   // No runtime flag, visual access or expired/consumed grant can bypass this gate.
-  if (["create", "reserve", "reconcile", "lookup_external"].includes(String(input.action)))
-    return rejected(403, "ASAAS_PHASE_52_NOT_AUTHORIZED");
+  if (["create", "reserve", "reconcile", "lookup_external", "authorize", "recover"].includes(String(input.action))) {
+    if (!deps.operations?.enabled) return rejected(403, "ASAAS_PHASE_52_NOT_AUTHORIZED");
+    // Never accept client hashes (including an allegedly approved hash) as evidence.
+    if (input.payloadHash !== undefined || input.payload_hash !== undefined)
+      return rejected(400, "ASAAS_CUSTOMER_CLIENT_HASH_BLOCKED");
+    try {
+      const result = await deps.operations.run(actor, input);
+      const state = result.state;
+      return { status: ["linked", "existing", "reserved", "authorized", "recovered", "external_absence_confirmed"].includes(String(state)) ? 200 : 409,
+        body: { ok: ["linked", "existing", "reserved", "authorized", "recovered", "external_absence_confirmed"].includes(String(state)), ...result } };
+    } catch { return rejected(503, "ASAAS_CUSTOMER_OPERATION_FAILED"); }
+  }
   if (input.action !== "prepare") return rejected(400, "invalid_action");
   const checked = normalizeCustomer(input.data);
   if (!checked.ok) return { status: 400, body: { ok: false, error: "invalid_customer_data", field: checked.field } };

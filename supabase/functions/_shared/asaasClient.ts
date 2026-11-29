@@ -96,6 +96,8 @@ export interface AsaasRequestOptions {
   path: string;
   method?: "GET" | "POST" | "PUT" | "DELETE";
   body?: unknown;
+  /** Trusted server serialization: transmitted unchanged, never JSON.stringify again. */
+  serializedBody?: string;
   idempotencyKey?: string;
   timeoutMs?: number;
   fetchImpl?: typeof fetch;
@@ -107,6 +109,12 @@ export async function asaasRequest(options: AsaasRequestOptions): Promise<Record
   const apiKey = options.apiKey.trim();
   if (!apiKey) throw new AsaasError("ASAAS_CREDENTIAL_NOT_CONFIGURED");
   const method = options.method ?? "GET";
+  if (options.serializedBody !== undefined) {
+    if (options.body !== undefined || method !== "POST") throw new AsaasError("ASAAS_VALIDATION_ERROR");
+    let parsed: unknown;
+    try { parsed = JSON.parse(options.serializedBody); } catch { throw new AsaasError("ASAAS_VALIDATION_ERROR"); }
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new AsaasError("ASAAS_VALIDATION_ERROR");
+  }
   const url = buildAsaasUrl(options.environment, options.path);
   const fetchImpl = options.fetchImpl ?? fetch;
   const controller = new AbortController();
@@ -117,14 +125,14 @@ export async function asaasRequest(options: AsaasRequestOptions): Promise<Record
     "User-Agent": "ShopDrive-Asaas-BaaS/1.0",
     access_token: apiKey,
   };
-  if (options.body !== undefined) headers["Content-Type"] = "application/json";
+  if (options.body !== undefined || options.serializedBody !== undefined) headers["Content-Type"] = "application/json";
   if (options.idempotencyKey) headers["X-Idempotency-Key"] = options.idempotencyKey;
 
   try {
     const response = await fetchImpl(url, {
       method,
       headers,
-      body: options.body === undefined ? undefined : JSON.stringify(options.body),
+      body: options.serializedBody ?? (options.body === undefined ? undefined : JSON.stringify(options.body)),
       redirect: "error",
       signal: controller.signal,
     });

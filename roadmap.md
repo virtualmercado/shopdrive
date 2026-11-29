@@ -1,5 +1,13 @@
 # Roadmap — Custom Domains V2: provisionamento automático Cloudflare + ingress multi-hostname
 
+## Fase 5.2 — Conclusão técnica autorizada — 2026-11-29
+
+- [x] Conferir SHA-256 autorizado e aplicar exclusivamente o SQL revisado como migration 0097, sem registros operacionais.
+- [x] Caminhos operacionais concluídos com hash server-side dos bytes exatos, autorização antes de GET, claim após commit e gate real fechado; função implantada.
+- [x] 84 verificações SQL preservadas; 120 Deno, 87 SQL Fase 5.1, Fases 1/3/complementar (48), 12 Vitest e seis grupos integrados em PostgreSQL descartável aprovados; build OK.
+- [x] Relatório final, contagens, payload sanitizado e procedimento de uso único preparados; banco real com 1 conta, 0 pagadores, 0 cobranças, 4 eventos, 2 flags e 0 autorizações disponíveis; zero chamadas Asaas.
+- [ ] Primeira criação efetiva Sandbox: BLOQUEADA, depende de autorização explícita do usuário; não habilitar Production nem iniciar Fase 6.
+
 ## Fase 5.2 — Revisão final da autorização de envio de pagador — 2026-11-29
 
 - [x] Proposta complementar corrigida pontualmente: lease/validade após locks, recuperação administrativa pré-envio, reconciliação inconclusiva, identidade na reutilização e integridade do payload.

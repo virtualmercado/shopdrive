@@ -680,6 +680,13 @@
       "when": 1795839790603,
       "tag": "0096_asaas_phase51_customer_reservation",
       "breakpoints": true
+    },
+    {
+      "idx": 97,
+      "version": "7",
+      "when": 1795920471256,
+      "tag": "0097_asaas_phase52_customer_send_authorization",
+      "breakpoints": true
     }
   ]
 }

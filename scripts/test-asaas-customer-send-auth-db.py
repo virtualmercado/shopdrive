@@ -278,6 +278,8 @@ def main():
 
     check(base.sql("SELECT count(*) FROM public.store_charges;") == '0')
     print(f'ALL ASAAS PHASE 5.2 SEND AUTH DB CHECKS PASSED ({CHECKS} checks; 8 concurrent claims; post-lock expiry; localhost only)')
+    subprocess.run(['deno', 'run', '--allow-run=psql', '--allow-env=PATH',
+        str(ROOT / 'scripts/asaasCustomerSendLocalIntegration.ts'), base.DSN], env=base.ENV, check=True)
 
 
 if __name__ == '__main__':
