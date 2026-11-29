@@ -1,12 +1,44 @@
 import { assert, assertEquals } from "jsr:@std/assert@1";
 import { CUSTOMER_ACCOUNT, CUSTOMER_STORE, handleAsaasManageCustomer, type CustomerDeps } from "./customer.ts";
-import { CUSTOMER_EXTERNAL_EXECUTION_ENABLED, createCustomerOperations, serializeCustomerPayload, type OperationDeps, type OperationRow } from "./operations.ts";
+import { CUSTOMER_EXTERNAL_EXECUTION_ENABLED, CUSTOMER_CONTROLLED_MASTER, CUSTOMER_CONTROLLED_DEADLINE, assertControlledCustomerWindow, createCustomerOperations, serializeCustomerPayload, type OperationDeps, type OperationRow } from "./operations.ts";
 import { asaasRequest } from "../_shared/asaasClient.ts";
 const ACTOR = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const ID = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 const TOKEN = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
 const AUTH = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
 const DATA = { name: "Cliente Homologação Asaas SD 01", cpfCnpj: "52998224725" };
+Deno.test("5.2 controlled window: exact master and unique synthetic identity only", () => {
+  const input = { action: "reserve", environment: "sandbox", storeId: CUSTOMER_STORE, customerProfileId: null, data: DATA };
+  const now = CUSTOMER_CONTROLLED_DEADLINE - 900_000;
+  assertControlledCustomerWindow(CUSTOMER_CONTROLLED_MASTER, input, now);
+  for (const [actor, candidate] of [
+    [ACTOR, input], [CUSTOMER_CONTROLLED_MASTER, { ...input, storeId: ACTOR }],
+    [CUSTOMER_CONTROLLED_MASTER, { ...input, environment: "production" }],
+    [CUSTOMER_CONTROLLED_MASTER, { ...input, customerProfileId: ID }],
+    [CUSTOMER_CONTROLLED_MASTER, { ...input, data: { ...DATA, name: "Cliente Homologação Asaas SD 02" } }],
+    [CUSTOMER_CONTROLLED_MASTER, { ...input, data: { ...DATA, cpfCnpj: "11144477735" } }],
+    [CUSTOMER_CONTROLLED_MASTER, { ...input, data: { ...DATA, email: "fixture@example.test" } }],
+  ] as [string, Record<string, unknown>][]) {
+    let rejected = false;
+    try { assertControlledCustomerWindow(actor, candidate, now); } catch { rejected = true; }
+    assert(rejected);
+  }
+});
+Deno.test("5.2 controlled window: expires fail closed and grant never exceeds ten minutes", () => {
+  const now = CUSTOMER_CONTROLLED_DEADLINE - 900_000;
+  const input = { action: "authorize", environment: "sandbox", storeId: CUSTOMER_STORE, data: DATA,
+    expiresAt: new Date(now + 600_000).toISOString() };
+  assertControlledCustomerWindow(CUSTOMER_CONTROLLED_MASTER, input, now);
+  for (const [candidate, time] of [
+    [{ ...input, expiresAt: new Date(now + 600_001).toISOString() }, now],
+    [{ ...input, expiresAt: new Date(now).toISOString() }, now],
+    [input, CUSTOMER_CONTROLLED_DEADLINE],
+  ] as [Record<string, unknown>, number][]) {
+    let rejected = false;
+    try { assertControlledCustomerWindow(CUSTOMER_CONTROLLED_MASTER, candidate, time); } catch { rejected = true; }
+    assert(rejected);
+  }
+});
 function fixture(options: { enabled?: boolean; claim?: string; failClaim?: boolean; timeout?: boolean; list?: Record<string, unknown>; mismatch?: boolean; sent?: boolean } = {}) {
   const row: OperationRow = { id: ID, accountId: CUSTOMER_ACCOUNT, document: DATA.cpfCnpj, reference: `sd_customer_${ID}`,
     token: TOKEN, state: options.sent ? "unknown" : "reserved", sent: options.sent ?? false, profileId: null,

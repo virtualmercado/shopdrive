@@ -1,7 +1,7 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { corsHeaders } from "npm:@supabase/supabase-js@2/cors";
-import { CUSTOMER_STORE, handleAsaasManageCustomer, type CustomerDeps } from "./customer.ts";
-import { CUSTOMER_EXTERNAL_EXECUTION_ENABLED, createCustomerOperations } from "./operations.ts";
+import { CUSTOMER_ACCOUNT, CUSTOMER_STORE, handleAsaasManageCustomer, type CustomerDeps } from "./customer.ts";
+import { CUSTOMER_EXTERNAL_EXECUTION_ENABLED, CUSTOMER_CONTROLLED_DEADLINE, assertControlledCustomerWindow, createCustomerOperations } from "./operations.ts";
 import { asaasRequest } from "../_shared/asaasClient.ts";
 import { decryptSubaccountApiKey } from "../_shared/asaasCrypto.ts";
 
@@ -55,7 +55,7 @@ Deno.serve(async (req) => {
         externalReference: row.external_reference, sent: row.send_started_at !== null }));
     },
   };
-  deps.operations = { enabled: CUSTOMER_EXTERNAL_EXECUTION_ENABLED, run: createCustomerOperations({
+  const run = createCustomerOperations({
     enabled: () => CUSTOMER_EXTERNAL_EXECUTION_ENABLED,
     scope: async (actor) => {
       const account = await deps.accountId();
@@ -89,15 +89,23 @@ Deno.serve(async (req) => {
       return data;
     },
     transport: async (method, path, serializedBody) => {
-      if (!CUSTOMER_EXTERNAL_EXECUTION_ENABLED) throw new Error("ASAAS_PHASE_52_NOT_AUTHORIZED");
+      if (!CUSTOMER_EXTERNAL_EXECUTION_ENABLED || Date.now() >= CUSTOMER_CONTROLLED_DEADLINE)
+        throw new Error("ASAAS_PHASE_52_NOT_AUTHORIZED");
       const { data, error } = await server.from("store_asaas_accounts").select("encrypted_api_key")
-        .eq("store_id", CUSTOMER_STORE).eq("environment", "sandbox").maybeSingle();
+        .eq("store_id", CUSTOMER_STORE).eq("environment", "sandbox")
+        .eq("asaas_account_id", CUSTOMER_ACCOUNT).eq("status", "active").maybeSingle();
       const master = Deno.env.get("ASAAS_SUBACCOUNT_ENCRYPTION_KEY");
       if (error || !data?.encrypted_api_key || !master) throw new Error("ASAAS_CREDENTIAL_NOT_CONFIGURED");
       const apiKey = await decryptSubaccountApiKey(data.encrypted_api_key, master);
+      // Audit excludes document query parameters, credentials and provider payloads.
+      console.info(JSON.stringify({ event: "asaas_customer_controlled_request", environment: "sandbox", method, endpoint: "/customers" }));
       return await asaasRequest({ environment: "sandbox", apiKey, method, path, serializedBody });
     },
-  }) };
+  });
+  deps.operations = { enabled: CUSTOMER_EXTERNAL_EXECUTION_ENABLED, run: async (actor, input) => {
+    assertControlledCustomerWindow(actor, input);
+    return await run(actor, input);
+  } };
   try {
     const result = await handleAsaasManageCustomer(req, deps);
     return json(result.body, result.status);

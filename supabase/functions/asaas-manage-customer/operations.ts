@@ -3,6 +3,21 @@ import { CUSTOMER_ACCOUNT, CUSTOMER_STORE, matchCustomerEvidence, normalizeCusto
 import { isUuid } from "../_shared/asaasSubaccount.ts";
 
 export const CUSTOMER_EXTERNAL_EXECUTION_ENABLED = false;
+// A separate human authorization is still required by the existing SQL claim.
+export const CUSTOMER_CONTROLLED_MASTER = "e599e99d-9156-4b8e-a5af-00b19ceec4c1";
+export const CUSTOMER_CONTROLLED_DEADLINE = Date.parse("2026-11-29T03:35:00Z");
+export function assertControlledCustomerWindow(actor: string, input: Record<string, unknown>, now = Date.now()) {
+  const data = input.data as Record<string, unknown> | undefined;
+  if (actor !== CUSTOMER_CONTROLLED_MASTER || now >= CUSTOMER_CONTROLLED_DEADLINE ||
+    input.storeId !== CUSTOMER_STORE || input.environment !== "sandbox" || input.customerProfileId != null ||
+    !data || Array.isArray(data) || Object.keys(data).sort().join(",") !== "cpfCnpj,name" ||
+    data.name !== "Cliente Homologação Asaas SD 01" || data.cpfCnpj !== "52998224725")
+    throw new Error("ASAAS_CUSTOMER_CONTROLLED_SCOPE_BLOCKED");
+  if (input.action === "authorize" && (typeof input.expiresAt !== "string" ||
+    !Number.isFinite(Date.parse(input.expiresAt)) || Date.parse(input.expiresAt) <= now ||
+    Date.parse(input.expiresAt) > Math.min(now + 600_000, CUSTOMER_CONTROLLED_DEADLINE)))
+    throw new Error("ASAAS_CUSTOMER_CONTROLLED_AUTHORIZATION_BLOCKED");
+}
 export interface OperationRow {
   id: string; accountId: string; document: string; reference: string; token: string;
   state: string; sent: boolean; profileId: string | null;
