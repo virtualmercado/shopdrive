@@ -59,6 +59,8 @@ ALTER TABLE public.store_charges
   ADD CONSTRAINT store_charges_fee_amount_exact_check CHECK (fee_amount IS NULL OR (fee_amount BETWEEN 0 AND 99999999.99 AND fee_amount = round(fee_amount, 2))),
   ADD CONSTRAINT store_charges_split_value_exact_check CHECK (split_value IS NULL OR (split_value BETWEEN 0 AND 99999999.99 AND split_value = round(split_value, 2))),
   ADD CONSTRAINT store_charges_currency_check CHECK (currency = 'BRL'),
+  -- No change of amount or due date exists in this phase; a future, specific and auditable mechanism must replace this rule.
+  ADD CONSTRAINT store_charges_authorized_terms_check CHECK (value = original_value AND due_date = original_due_date),
   ADD CONSTRAINT store_charges_reservation_state_check CHECK (reservation_state IN ('reserved','sending','unknown','linked','blocked')),
   ADD CONSTRAINT store_charges_payment_id_format_check CHECK (asaas_payment_id IS NULL OR asaas_payment_id ~ '^pay_[A-Za-z0-9]{6,64}$'),
   ADD CONSTRAINT store_charges_lifecycle_check CHECK (
@@ -72,14 +74,13 @@ ALTER TABLE public.store_charges
   ADD CONSTRAINT store_charges_error_check CHECK (
     last_error_code IS NULL OR last_error_code IN ('RESULT_UNKNOWN','IDENTITY_CONFLICT','MULTIPLE_MATCHES','NO_MATCH','PERSISTENCE_FAILED','PROVIDER_REJECTED'));
 
--- 5. One charge able to receive the order's full payment, per store and environment.
--- REPLACED idx_store_charges_one_active_per_order: it ignored overdue/failed and had no store/environment.
--- Only an official cancelled/refunded situation leaves the index; overdue, failed, unknown, blocked and
--- every in-progress state keep blocking. (Re-issue is additionally refused by reserve_asaas_charge.)
+-- 5. Exactly one Asaas charge per store, environment and order, whatever its financial situation.
+-- REPLACED idx_store_charges_one_active_per_order: it ignored overdue/failed/cancelled/refunded and had no
+-- store/environment. No re-issue is authorized in this phase, so the key has no state predicate at all;
+-- any future replacement of charges needs its own specific implementation.
 DROP INDEX public.idx_store_charges_one_active_per_order;
-CREATE UNIQUE INDEX idx_store_charges_one_payable_per_order
-  ON public.store_charges (store_id, environment, order_id)
-  WHERE provider = 'asaas' AND status NOT IN ('cancelled','refunded');
+CREATE UNIQUE INDEX idx_store_charges_one_per_order
+  ON public.store_charges (store_id, environment, order_id);
 -- REPLACED idx_store_charges_asaas_payment_env by a global key: a provider payment id can never be
 -- attached to a second row, in any environment.
 DROP INDEX public.idx_store_charges_asaas_payment_env;
@@ -93,6 +94,70 @@ CREATE INDEX idx_store_charges_order_store_history ON public.store_charges (orde
 CREATE INDEX idx_store_charges_payer ON public.store_charges (store_asaas_customer_id, store_id, environment, store_asaas_account_id);
 CREATE INDEX idx_store_charges_account ON public.store_charges (store_asaas_account_id, store_id, environment);
 CREATE INDEX idx_store_charges_profile ON public.store_charges (customer_profile_id) WHERE customer_profile_id IS NOT NULL;
+
+-- 5b. Explicit payer association for visitor orders (point 3 of the review).
+-- A visitor order carries no fiscal identity, so "no customer" on both sides proves nothing. Such an order
+-- can only be charged when an explicit, immutable association exists here. In this phase the table accepts
+-- only the homologation store, Sandbox and the single homologation payer, and NO function writes to it:
+-- it stays empty in the real database until a synthetic order is expressly authorized.
+CREATE TABLE public.asaas_order_payer_associations (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  store_id uuid NOT NULL,
+  environment text NOT NULL,
+  store_asaas_account_id uuid NOT NULL,
+  store_asaas_customer_id uuid NOT NULL,
+  order_id uuid NOT NULL,
+  authorized_by uuid NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT asaas_order_payer_associations_order_key UNIQUE (store_id, environment, order_id),
+  CONSTRAINT asaas_order_payer_associations_homologation_check CHECK (
+    environment = 'sandbox'
+    AND store_id = '323c7e89-7d28-492f-b3bc-be9f7f014bf0'::uuid
+    AND store_asaas_customer_id = 'dc04f1b8-e19b-4695-95da-5336f4fb8650'::uuid),
+  CONSTRAINT asaas_order_payer_associations_order_fkey FOREIGN KEY (order_id, store_id)
+    REFERENCES public.orders (id, store_owner_id) ON DELETE RESTRICT,
+  CONSTRAINT asaas_order_payer_associations_payer_fkey
+    FOREIGN KEY (store_asaas_customer_id, store_id, environment, store_asaas_account_id)
+    REFERENCES public.store_asaas_customers (id, store_id, environment, store_asaas_account_id) ON DELETE RESTRICT
+);
+REVOKE ALL ON public.asaas_order_payer_associations FROM PUBLIC, anon, authenticated;
+GRANT SELECT, INSERT ON public.asaas_order_payer_associations TO service_role;
+ALTER TABLE public.asaas_order_payer_associations ENABLE ROW LEVEL SECURITY;
+CREATE INDEX idx_asaas_order_payer_associations_order ON public.asaas_order_payer_associations (order_id, store_id);
+CREATE INDEX idx_asaas_order_payer_associations_payer
+  ON public.asaas_order_payer_associations (store_asaas_customer_id, store_id, environment, store_asaas_account_id);
+
+CREATE OR REPLACE FUNCTION public._guard_asaas_order_payer_association()
+RETURNS trigger LANGUAGE plpgsql SET search_path = public AS $$
+DECLARE o_customer uuid; c public.store_asaas_customers%ROWTYPE;
+BEGIN
+  IF TG_OP <> 'INSERT' THEN
+    RAISE EXCEPTION 'ASAAS_ORDER_PAYER_ASSOCIATION_IMMUTABLE' USING ERRCODE = '42501';
+  END IF;
+  SELECT customer_id INTO o_customer FROM public.orders WHERE id = NEW.order_id AND store_owner_id = NEW.store_id FOR UPDATE;
+  IF NOT FOUND OR o_customer IS NOT NULL THEN  -- only a visitor order of this store
+    RAISE EXCEPTION 'ASAAS_ORDER_PAYER_ASSOCIATION_INVALID' USING ERRCODE = '42501';
+  END IF;
+  SELECT * INTO c FROM public.store_asaas_customers WHERE id = NEW.store_asaas_customer_id FOR SHARE;
+  IF NOT FOUND OR c.customer_profile_id IS NOT NULL  -- only a linked payer without commercial profile
+     OR c.reservation_state <> 'linked' OR nullif(btrim(c.asaas_customer_id), '') IS NULL THEN
+    RAISE EXCEPTION 'ASAAS_ORDER_PAYER_ASSOCIATION_INVALID' USING ERRCODE = '42501';
+  END IF;
+  RETURN NEW;
+END; $$;
+REVOKE ALL ON FUNCTION public._guard_asaas_order_payer_association() FROM PUBLIC, anon, authenticated;
+CREATE TRIGGER trg_asaas_order_payer_association
+  BEFORE INSERT OR UPDATE OR DELETE ON public.asaas_order_payer_associations
+  FOR EACH ROW EXECUTE FUNCTION public._guard_asaas_order_payer_association();
+CREATE OR REPLACE FUNCTION public._block_asaas_financial_truncate()
+RETURNS trigger LANGUAGE plpgsql SET search_path = public AS $$
+BEGIN
+  RAISE EXCEPTION 'ASAAS_FINANCIAL_HISTORY_IMMUTABLE' USING ERRCODE = '42501';
+END; $$;
+REVOKE ALL ON FUNCTION public._block_asaas_financial_truncate() FROM PUBLIC, anon, authenticated;
+CREATE TRIGGER trg_asaas_order_payer_association_no_truncate
+  BEFORE TRUNCATE ON public.asaas_order_payer_associations
+  FOR EACH STATEMENT EXECUTE FUNCTION public._block_asaas_financial_truncate();
 
 -- 6. Immutability, state transitions and history.
 CREATE OR REPLACE FUNCTION public._guard_store_charge_integrity()
@@ -108,10 +173,12 @@ BEGIN
        OR NEW.value IS DISTINCT FROM NEW.original_value OR NEW.due_date IS DISTINCT FROM NEW.original_due_date
        OR NEW.provider_status IS NOT NULL OR NEW.confirmed_at IS NOT NULL OR NEW.settled_at IS NOT NULL OR NEW.cancelled_at IS NOT NULL
        OR NEW.net_value IS NOT NULL OR NEW.fee_amount IS NOT NULL OR NEW.split_value IS NOT NULL
-       OR NEW.lease_expires_at IS NULL OR NEW.lease_expires_at <= clock_timestamp() THEN
+       OR NEW.lease_expires_at IS NULL OR NEW.lease_expires_at <= clock_timestamp()
+       -- Complements the Phase 1 trigger: a supplied reference must be this row's own opaque reference.
+       OR (NEW.external_reference IS NOT NULL AND NEW.external_reference <> 'sd_charge_' || NEW.id::text) THEN
       RAISE EXCEPTION 'ASAAS_CHARGE_INVALID_RESERVATION' USING ERRCODE = '22023';
     END IF;
-    SELECT store_owner_id, customer_id INTO o_store, o_customer FROM public.orders WHERE id = NEW.order_id FOR KEY SHARE;
+    SELECT store_owner_id, customer_id INTO o_store, o_customer FROM public.orders WHERE id = NEW.order_id FOR UPDATE;
     IF NOT FOUND OR o_store IS DISTINCT FROM NEW.store_id THEN
       RAISE EXCEPTION 'ASAAS_CHARGE_ORDER_SCOPE_BLOCKED' USING ERRCODE = '42501';
     END IF;
@@ -127,7 +194,15 @@ BEGIN
     IF o_customer IS DISTINCT FROM c.customer_profile_id OR NEW.customer_profile_id IS DISTINCT FROM o_customer THEN
       RAISE EXCEPTION 'ASAAS_CHARGE_PAYER_ORDER_MISMATCH' USING ERRCODE = '42501';
     END IF;
-    -- No re-issue in this phase: any earlier charge of the order, whatever its situation, blocks a new one.
+    -- A visitor order proves no identity by itself: it needs its explicit association to this exact payer.
+    IF o_customer IS NULL AND NOT EXISTS (
+         SELECT 1 FROM public.asaas_order_payer_associations a
+         WHERE a.store_id = NEW.store_id AND a.environment = NEW.environment AND a.order_id = NEW.order_id
+           AND a.store_asaas_customer_id = NEW.store_asaas_customer_id
+           AND a.store_asaas_account_id = NEW.store_asaas_account_id) THEN
+      RAISE EXCEPTION 'ASAAS_CHARGE_GUEST_IDENTITY_NOT_PROVEN' USING ERRCODE = '42501';
+    END IF;
+    -- No re-issue in this phase (message for the caller; the unique key above is the structural guarantee).
     IF EXISTS (SELECT 1 FROM public.store_charges
                WHERE store_id = NEW.store_id AND environment = NEW.environment AND order_id = NEW.order_id) THEN
       RAISE EXCEPTION 'ASAAS_CHARGE_REPLACEMENT_NOT_AVAILABLE' USING ERRCODE = '42501';
@@ -170,8 +245,10 @@ BEGIN
     -- A stale or expired reservation can never start a send.
     RAISE EXCEPTION 'ASAAS_CHARGE_STALE_ATTEMPT' USING ERRCODE = '22023';
   END IF;
-  IF NEW.reservation_state <> 'linked' AND (NEW.value IS DISTINCT FROM OLD.value OR NEW.due_date IS DISTINCT FROM OLD.due_date) THEN
-    RAISE EXCEPTION 'ASAAS_CHARGE_IDENTITY_IMMUTABLE' USING ERRCODE = '22023';
+  -- Amount and due date never change, before, at or after linking (also enforced by store_charges_authorized_terms_check).
+  IF NEW.value IS DISTINCT FROM OLD.value OR NEW.due_date IS DISTINCT FROM OLD.due_date
+     OR NEW.value IS DISTINCT FROM OLD.original_value OR NEW.due_date IS DISTINCT FROM OLD.original_due_date THEN
+    RAISE EXCEPTION 'ASAAS_CHARGE_AUTHORIZED_TERMS_IMMUTABLE' USING ERRCODE = '22023';
   END IF;
 
   IF NEW.status <> OLD.status AND NOT (
@@ -181,7 +258,7 @@ BEGIN
     OR (OLD.status = 'overdue'   AND NEW.status IN ('confirmed','settled','cancelled'))
     OR (OLD.status = 'confirmed' AND NEW.status IN ('settled','refunded'))
     OR (OLD.status = 'settled'   AND NEW.status = 'refunded')
-    -- The provider can restore a removed charge; the payable-per-order index still applies.
+    -- The provider can restore a removed charge; it is still the order's only charge.
     OR (OLD.status = 'cancelled' AND NEW.status IN ('pending','overdue','confirmed','settled'))) THEN
     RAISE EXCEPTION 'ASAAS_CHARGE_INVALID_TRANSITION' USING ERRCODE = '22023';
   END IF;
@@ -192,22 +269,27 @@ REVOKE ALL ON FUNCTION public._guard_store_charge_integrity() FROM PUBLIC, anon,
 CREATE TRIGGER trg_store_charge_integrity
   BEFORE INSERT OR UPDATE OR DELETE ON public.store_charges
   FOR EACH ROW EXECUTE FUNCTION public._guard_store_charge_integrity();
+CREATE TRIGGER trg_store_charges_no_truncate
+  BEFORE TRUNCATE ON public.store_charges
+  FOR EACH STATEMENT EXECUTE FUNCTION public._block_asaas_financial_truncate();
 
 -- 7. Atomic local reservation (no provider call, no authorization, no send claim).
 -- Reuses the validated Phase 5 scope helper: validated Master, homologation store, Sandbox,
--- approved subaccount; it locks the subaccount row, which serializes every reservation.
+-- approved subaccount. Lock order is always subaccount -> order -> payer -> charge; commercial
+-- flows never lock the subaccount, so the two paths cannot deadlock each other.
 CREATE OR REPLACE FUNCTION public.reserve_asaas_charge(
   p_actor uuid, p_store_id uuid, p_environment text, p_account_id uuid,
   p_customer_id uuid, p_order_id uuid, p_due_date date)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
-DECLARE o_store uuid; o_customer uuid; o_total numeric;
+DECLARE o public.orders%ROWTYPE;
   c public.store_asaas_customers%ROWTYPE; ch public.store_charges%ROWTYPE; v_today date;
 BEGIN
   PERFORM public._lock_asaas_customer_scope(p_actor, p_store_id, p_environment, p_account_id);
 
-  SELECT store_owner_id, customer_id, total_amount INTO o_store, o_customer, o_total
-    FROM public.orders WHERE id = p_order_id FOR KEY SHARE;
-  IF NOT FOUND OR o_store IS DISTINCT FROM p_store_id THEN
+  -- FOR UPDATE: amount, customer and financial situation cannot change while the reservation is decided,
+  -- and legacy payment rows (which reference the order) cannot be inserted concurrently.
+  SELECT * INTO o FROM public.orders WHERE id = p_order_id FOR UPDATE;
+  IF NOT FOUND OR o.store_owner_id IS DISTINCT FROM p_store_id THEN
     RAISE EXCEPTION 'ASAAS_CHARGE_ORDER_SCOPE_BLOCKED' USING ERRCODE = '42501';
   END IF;
   SELECT * INTO c FROM public.store_asaas_customers WHERE id = p_customer_id FOR SHARE;
@@ -215,17 +297,10 @@ BEGIN
      OR c.store_asaas_account_id IS DISTINCT FROM p_account_id THEN
     RAISE EXCEPTION 'ASAAS_CHARGE_PAYER_SCOPE_BLOCKED' USING ERRCODE = '42501';
   END IF;
-  IF c.reservation_state <> 'linked' OR nullif(btrim(c.asaas_customer_id), '') IS NULL THEN
-    RETURN jsonb_build_object('state', 'payer_not_linked');
-  END IF;
-  IF o_customer IS DISTINCT FROM c.customer_profile_id THEN
-    RETURN jsonb_build_object('state', 'payer_order_mismatch');
-  END IF;
 
-  -- Any earlier charge of this order decides the answer; nothing is re-issued in this phase.
+  -- An existing charge of this order is only reported (never re-issued), whatever the order became.
   SELECT * INTO ch FROM public.store_charges
-    WHERE store_id = p_store_id AND environment = p_environment AND order_id = p_order_id AND provider = 'asaas'
-    ORDER BY created_at DESC, id DESC LIMIT 1 FOR UPDATE;
+    WHERE store_id = p_store_id AND environment = p_environment AND order_id = p_order_id FOR UPDATE;
   IF FOUND THEN
     IF ch.store_asaas_customer_id IS DISTINCT FROM p_customer_id OR ch.store_asaas_account_id IS DISTINCT FROM p_account_id THEN
       RETURN jsonb_build_object('state', 'identity_conflict');
@@ -244,8 +319,42 @@ BEGIN
       'value', to_char(ch.original_value, 'FM99999990.00'), 'dueDate', ch.original_due_date);
   END IF;
 
+  IF c.reservation_state <> 'linked' OR nullif(btrim(c.asaas_customer_id), '') IS NULL THEN
+    RETURN jsonb_build_object('state', 'payer_not_linked');
+  END IF;
+
+  -- Financial eligibility, using only the situations the orders table really uses: an open order
+  -- (status pending) awaiting payment (payment_status pending). Paid, confirmed, delivered, cancelled,
+  -- approved, expired or "to be arranged" orders are not charged.
+  IF o.status IS DISTINCT FROM 'pending' OR o.payment_status IS DISTINCT FROM 'pending' THEN
+    RETURN jsonb_build_object('state', 'order_not_eligible');
+  END IF;
+  -- Conflicts with the existing payment means (read only; the gateways are not modified).
+  IF o.pix_payment_id IS NOT NULL OR coalesce(o.pix_payment_status, 'pending') <> 'pending'
+     OR o.boleto_payment_id IS NOT NULL OR o.boleto_payment_status IS NOT NULL
+     OR o.card_payment_id IS NOT NULL
+     OR EXISTS (SELECT 1 FROM public.pix_payments x WHERE x.order_id = p_order_id AND x.status IN ('pending','approved'))
+     OR EXISTS (SELECT 1 FROM public.boleto_payments b WHERE b.order_id = p_order_id)
+     OR EXISTS (SELECT 1 FROM public.checkout_payment_attempts t WHERE t.order_id = p_order_id
+                AND t.state IN ('ready','submitting','unknown','pending','approved')) THEN
+    RETURN jsonb_build_object('state', 'payment_conflict');
+  END IF;
+
+  -- Identity: a registered customer must be the payer's own commercial profile; a visitor order needs
+  -- its explicit association to this exact payer (NULL on both sides proves nothing).
+  IF o.customer_id IS DISTINCT FROM c.customer_profile_id THEN
+    RETURN jsonb_build_object('state', 'payer_order_mismatch');
+  END IF;
+  IF o.customer_id IS NULL AND NOT EXISTS (
+       SELECT 1 FROM public.asaas_order_payer_associations a
+       WHERE a.store_id = p_store_id AND a.environment = p_environment AND a.order_id = p_order_id
+         AND a.store_asaas_customer_id = p_customer_id AND a.store_asaas_account_id = p_account_id) THEN
+    RETURN jsonb_build_object('state', 'guest_identity_not_proven');
+  END IF;
+
   -- Amount comes only from the order; excessive precision is rejected, never rounded.
-  IF o_total IS NULL OR NOT (o_total BETWEEN 5.00 AND 99999999.99) OR o_total <> round(o_total, 2) THEN
+  -- R$ 5.00 minimum, 60-day due window and 15-minute lease are provisional homologation policies.
+  IF o.total_amount IS NULL OR NOT (o.total_amount BETWEEN 5.00 AND 99999999.99) OR o.total_amount <> round(o.total_amount, 2) THEN
     RAISE EXCEPTION 'ASAAS_CHARGE_INVALID_AMOUNT' USING ERRCODE = '22023';
   END IF;
   v_today := (clock_timestamp() AT TIME ZONE 'America/Sao_Paulo')::date;
@@ -256,8 +365,8 @@ BEGIN
   INSERT INTO public.store_charges(store_id, environment, store_asaas_account_id, store_asaas_customer_id, order_id,
     customer_profile_id, provider, billing_type, value, original_value, due_date, original_due_date, currency,
     reservation_state, status, attempt_token, lease_expires_at, reserved_by)
-  VALUES(p_store_id, p_environment, p_account_id, p_customer_id, p_order_id, o_customer, 'asaas', 'BOLETO',
-    o_total, o_total, p_due_date, p_due_date, 'BRL', 'reserved', 'creating', gen_random_uuid(),
+  VALUES(p_store_id, p_environment, p_account_id, p_customer_id, p_order_id, o.customer_id, 'asaas', 'BOLETO',
+    o.total_amount, o.total_amount, p_due_date, p_due_date, 'BRL', 'reserved', 'creating', gen_random_uuid(),
     clock_timestamp() + interval '15 minutes', p_actor)
   RETURNING * INTO ch;
   RETURN jsonb_build_object('state', 'reserved', 'chargeId', ch.id, 'externalReference', ch.external_reference,
@@ -275,8 +384,7 @@ BEGIN
   PERFORM public._lock_asaas_customer_scope(p_actor, p_store_id, p_environment, p_account_id);
   SELECT * INTO ch FROM public.store_charges
     WHERE store_id = p_store_id AND environment = p_environment AND order_id = p_order_id
-      AND store_asaas_account_id = p_account_id AND provider = 'asaas'
-    ORDER BY created_at DESC, id DESC LIMIT 1;
+      AND store_asaas_account_id = p_account_id;
   IF NOT FOUND THEN RETURN jsonb_build_object('state', 'none'); END IF;
   RETURN jsonb_build_object('state', 'found', 'chargeId', ch.id, 'externalReference', ch.external_reference,
     'reservationState', ch.reservation_state, 'status', ch.status, 'providerStatus', ch.provider_status,
@@ -291,3 +399,5 @@ GRANT EXECUTE ON FUNCTION public.get_asaas_charge_reservation(uuid,uuid,text,uui
 ALTER TABLE public.store_charges ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.store_charges FROM PUBLIC, anon, authenticated;
 GRANT ALL ON public.store_charges TO service_role;
+-- History can be neither deleted (row trigger) nor emptied: TRUNCATE is withdrawn and also blocked by trigger.
+REVOKE TRUNCATE ON public.store_charges FROM service_role;

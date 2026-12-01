@@ -7,6 +7,8 @@ import json
 import os
 import subprocess
 import sys
+import threading
+import time
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -27,11 +29,13 @@ MASTER = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
 ACCOUNT = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
 PROD_ACCOUNT = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbb99'
 OTHER_ACCOUNT = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
-PAYER = 'dddddddd-dddd-4ddd-8ddd-dddddddddd01'        # linked, no commercial profile
+PAYER = 'dc04f1b8-e19b-4695-95da-5336f4fb8650'        # the homologation payer id: linked, no commercial profile
 PAYER_PROFILE = 'dddddddd-dddd-4ddd-8ddd-dddddddddd02'  # linked, commercial profile A
 PAYER_UNLINKED = 'dddddddd-dddd-4ddd-8ddd-dddddddddd03'
 PAYER_OTHER = 'dddddddd-dddd-4ddd-8ddd-dddddddddd04'    # belongs to the other store
-PAYER_PROD = 'dddddddd-dddd-4ddd-8ddd-dddddddddd05'
+PAYER_PROD = 'dddddddd-dddd-4ddd-8ddd-dddddddddd05'    # production, commercial profile B
+PAYER_B = 'dddddddd-dddd-4ddd-8ddd-dddddddddd06'       # sandbox, commercial profile B
+PAYER_GUEST2 = 'dddddddd-dddd-4ddd-8ddd-dddddddddd07'  # sandbox, linked, no profile, never associated
 PROFILE_A = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeee01'
 PROFILE_B = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeee02'
 CHECKS = 0
@@ -61,6 +65,11 @@ def reserve_sql(order_id, payer=PAYER, actor=MASTER, store=STORE, env='sandbox',
     return f"SELECT public.reserve_asaas_charge('{actor}','{store}','{env}','{account}','{payer}','{order_id}',{due});"
 
 
+def associate_sql(n, payer=PAYER, store=STORE, env='sandbox', account=ACCOUNT):
+    return (f"INSERT INTO public.asaas_order_payer_associations(store_id,environment,store_asaas_account_id,store_asaas_customer_id,order_id,authorized_by) "
+            f"VALUES('{store}','{env}','{account}','{payer}','{order(n)}','{MASTER}');")
+
+
 def val(q):
     return base.sql(q)
 
@@ -86,7 +95,13 @@ def setup():
     CREATE TABLE public.store_customers(store_owner_id uuid, customer_id uuid REFERENCES public.customer_profiles(id) ON DELETE CASCADE, UNIQUE(store_owner_id, customer_id));
     CREATE TABLE public.orders(id uuid PRIMARY KEY, store_owner_id uuid NOT NULL,
       customer_id uuid REFERENCES public.customer_profiles(id) ON DELETE SET NULL,
-      total_amount numeric NOT NULL CHECK (total_amount >= 0), status text NOT NULL DEFAULT 'pending', payment_status text NOT NULL DEFAULT 'pending');
+      total_amount numeric NOT NULL CHECK (total_amount >= 0), status text NOT NULL DEFAULT 'pending', payment_status text NOT NULL DEFAULT 'pending',
+      pix_payment_id text, pix_payment_status text DEFAULT 'pending', boleto_payment_id uuid, boleto_payment_status text, card_payment_id text);
+    CREATE TABLE public.pix_payments(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), order_id uuid NOT NULL REFERENCES public.orders(id) ON DELETE CASCADE,
+      status text NOT NULL CHECK (status IN ('pending','approved','expired','cancelled')));
+    CREATE TABLE public.boleto_payments(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), order_id uuid NOT NULL REFERENCES public.orders(id) ON DELETE CASCADE, status text NOT NULL);
+    CREATE TABLE public.checkout_payment_attempts(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), order_id uuid REFERENCES public.orders(id),
+      state text NOT NULL CHECK (state IN ('ready','submitting','unknown','pending','approved','rejected','cancelled','expired')));
     CREATE TABLE public.user_roles(user_id uuid, role text);
     CREATE FUNCTION public.has_role(p_user uuid, p_role text) RETURNS boolean LANGUAGE sql STABLE AS $$ SELECT EXISTS(SELECT 1 FROM public.user_roles WHERE user_id=p_user AND role=p_role) $$;
     """)
@@ -110,7 +125,9 @@ def setup():
       ('{PAYER}','{STORE}','sandbox','{ACCOUNT}','52998224725','Cliente Homologacao Asaas SD 01',NULL,'linked','cus_fixture0001'),
       ('{PAYER_PROFILE}','{STORE}','sandbox','{ACCOUNT}','11144477735','Cliente Sintetico A','{PROFILE_A}','linked','cus_fixture0002'),
       ('{PAYER_OTHER}','{OTHER}','sandbox','{OTHER_ACCOUNT}','52998224725','Cliente Outra Loja',NULL,'linked','cus_fixture0004'),
-      ('{PAYER_PROD}','{STORE}','production','{PROD_ACCOUNT}','52998224725','Cliente Producao Sintetico',NULL,'linked','cus_fixture0005');
+      ('{PAYER_PROD}','{STORE}','production','{PROD_ACCOUNT}','52998224725','Cliente Producao Sintetico','{PROFILE_B}','linked','cus_fixture0005'),
+      ('{PAYER_B}','{STORE}','sandbox','{ACCOUNT}','12345678909','Cliente Sintetico B','{PROFILE_B}','linked','cus_fixture0006'),
+      ('{PAYER_GUEST2}','{STORE}','sandbox','{ACCOUNT}','98765432100','Visitante Sintetico 2',NULL,'linked','cus_fixture0007');
     INSERT INTO public.store_asaas_customers(id,store_id,environment,store_asaas_account_id,cpf_cnpj_normalized,name,attempt_token,lease_expires_at)
       VALUES('{PAYER_UNLINKED}','{STORE}','sandbox','{ACCOUNT}','39053344705','Cliente Nao Vinculado',gen_random_uuid(),now()+interval '15 minutes');
     """)
@@ -120,9 +137,23 @@ def setup():
         (8, STORE, None, '10.005'), (9, STORE, None, '0'), (10, STORE, None, '4.99'), (11, STORE, None, 'NaN'),
         (12, STORE, None, '100000000.00'), (13, STORE, None, '64.10'), (14, STORE, None, '64.10'), (15, STORE, None, '5.00'),
         (16, STORE, None, '77.77'), (17, STORE, None, '12.34'),
+        (18, STORE, None, '30.00'),                                   # visitor order never associated
+        (20, STORE, None, '40.00'), (21, STORE, None, '40.00'), (22, STORE, None, '40.00'), (23, STORE, None, '40.00'),
+        (24, STORE, None, '40.00'), (25, STORE, None, '40.00'),       # ineligible situations
+        (30, STORE, None, '40.00'), (31, STORE, None, '40.00'), (32, STORE, None, '40.00'), (33, STORE, None, '40.00'),
+        (34, STORE, None, '40.00'), (35, STORE, None, '40.00'), (36, STORE, None, '40.00'), (37, STORE, None, '40.00'),
+        (38, STORE, None, '40.00'), (39, STORE, None, '40.00'), (40, STORE, None, '40.00'),   # payment conflicts
+        (50, STORE, None, '50.00'), (51, STORE, None, '50.00'), (52, STORE, None, '50.00'), (53, STORE, PROFILE_B, '50.00'),
+        (54, STORE, None, '50.00'),                                   # concurrency
     ]
+    global TOTAL_ORDERS
+    TOTAL_ORDERS = len(rows)
     values = ','.join(f"('{order(n)}','{s}',{'NULL' if c is None else repr(c)},'{t}')" for n, s, c, t in rows)
     base.sql(f"INSERT INTO public.orders(id,store_owner_id,customer_id,total_amount) VALUES {values};")
+    # Explicit visitor associations exist only here, in the disposable database.
+    for n in (1, 2, 3, 4, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 20, 21, 22, 23, 24, 25,
+              30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 50, 51, 52, 54):
+        base.sql(associate_sql(n))
 
 
 def main():
@@ -168,12 +199,13 @@ def main():
     r15 = reserve(order(15))
     check(r15['state'] == 'reserved' and r15['value'] == '5.00')
     cols = "store_id,environment,store_asaas_account_id,store_asaas_customer_id,order_id,billing_type,value,original_value,due_date,original_due_date,attempt_token,lease_expires_at,reserved_by"
-    def raw_insert(n, value="'10.00'", original=None, payer=PAYER, env='sandbox', account=ACCOUNT, store=STORE, extra_cols='', extra_vals=''):
+    def raw_insert(n, value="'10.00'", original=None, payer=PAYER, env='sandbox', account=ACCOUNT, store=STORE, extra_cols='', extra_vals='', due='current_date+7'):
         return (f"INSERT INTO {T}({cols}{extra_cols}) VALUES('{store}','{env}','{account}','{payer}','{order(n)}','BOLETO',"
-                f"{value},{original or value},current_date+7,current_date+7,gen_random_uuid(),now()+interval '15 minutes','{MASTER}'{extra_vals});")
+                f"{value},{original or value},{due},current_date+7,gen_random_uuid(),now()+interval '15 minutes','{MASTER}'{extra_vals});")
     for bad in ("'10.005'", "'NaN'", "'Infinity'", "'-1'", "'0'", "'100000000'"):
         fail(raw_insert(16, bad), 'violates check constraint')
     fail(raw_insert(16, "'10.00'", "'11.00'"), 'ASAAS_CHARGE_INVALID_RESERVATION')   # value must equal authorized original
+    fail(raw_insert(16, due='current_date+8'), 'ASAAS_CHARGE_INVALID_RESERVATION')    # due date must equal authorized original
     check(val("SELECT data_type FROM information_schema.columns WHERE table_name='store_charges' AND column_name='original_value';") == 'numeric')
 
     # 5. Due date window.
@@ -198,7 +230,7 @@ def main():
     seen = json.loads(val(f"SELECT public.get_asaas_charge_reservation('{MASTER}','{STORE}','sandbox','{ACCOUNT}','{order(1)}');"))
     check(seen['state'] == 'found' and seen['reservationState'] == 'reserved' and seen['value'] == '19.90' and 'attemptToken' not in seen)
     check(json.loads(val(f"SELECT public.get_asaas_charge_reservation('{MASTER}','{STORE}','sandbox','{ACCOUNT}','{order(17)}');"))['state'] == 'none')
-    check(reserve(order(1), payer=PAYER_PROFILE)['state'] == 'payer_order_mismatch')
+    check(reserve(order(1), payer=PAYER_PROFILE)['state'] == 'identity_conflict')      # existing charge belongs to another payer
     # Later change of the order does not change the reserved charge.
     base.sql(f"UPDATE public.orders SET total_amount=999.99 WHERE id='{order(1)}';")
     check(reserve(order(1))['value'] == '19.90')
@@ -242,6 +274,13 @@ def main():
 
     # 11. Linked charge: official situations, overdue and paid keep blocking, no regressions.
     fail(f"UPDATE {T} SET reservation_state='linked', asaas_payment_id='not-a-payment-id', status='pending' WHERE id='{c2}';", 'violates check constraint')
+    # First link must carry exactly the authorized amount and due date.
+    fail(f"UPDATE {T} SET reservation_state='linked', asaas_payment_id='pay_fixture0002', status='pending', value=120.01 WHERE id='{c2}';", 'ASAAS_CHARGE_AUTHORIZED_TERMS_IMMUTABLE')
+    fail(f"UPDATE {T} SET reservation_state='linked', asaas_payment_id='pay_fixture0002', status='pending', due_date=due_date+1 WHERE id='{c2}';", 'ASAAS_CHARGE_AUTHORIZED_TERMS_IMMUTABLE')
+    base.sql(f"ALTER TABLE {T} DISABLE TRIGGER trg_store_charge_integrity;")     # the constraint alone also refuses both
+    fail(f"UPDATE {T} SET reservation_state='linked', asaas_payment_id='pay_fixture0002', status='pending', value=120.01 WHERE id='{c2}';", 'store_charges_authorized_terms_check')
+    fail(f"UPDATE {T} SET reservation_state='linked', asaas_payment_id='pay_fixture0002', status='pending', due_date=due_date+1 WHERE id='{c2}';", 'store_charges_authorized_terms_check')
+    base.sql(f"ALTER TABLE {T} ENABLE TRIGGER trg_store_charge_integrity;")
     fail(f"UPDATE {T} SET reservation_state='linked', status='pending' WHERE id='{c2}';", 'violates check constraint')   # no provider id
     base.sql(f"UPDATE {T} SET reservation_state='linked', asaas_payment_id='pay_fixture0002', status='pending', provider_status='PENDING', last_error_code=NULL WHERE id='{c2}';")
     check(reserve(order(2))['state'] == 'existing')
@@ -252,14 +291,17 @@ def main():
     check(reserve(order(2))['state'] == 'existing_overdue')
     fail(raw_insert(2), 'ASAAS_CHARGE_REPLACEMENT_NOT_AVAILABLE')
     base.sql(f"ALTER TABLE {T} DISABLE TRIGGER trg_store_charge_integrity;")     # index alone still refuses a second payable charge
-    fail(raw_insert(2), 'idx_store_charges_one_payable_per_order')
+    fail(raw_insert(2), 'idx_store_charges_one_per_order')
     base.sql(f"ALTER TABLE {T} ENABLE TRIGGER trg_store_charge_integrity;")
     fail(f"UPDATE {T} SET status='pending' WHERE id='{c2}';", 'ASAAS_CHARGE_INVALID_TRANSITION')
     # Legitimate provider-driven update (as a future authenticated webhook would do): paid late with interest.
-    base.sql(f"UPDATE {T} SET status='confirmed', provider_status='CONFIRMED', confirmed_at=now(), value=121.50, net_value=119.51, fee_amount=1.99 WHERE id='{c2}';")
-    check(val(f"SELECT value||'|'||original_value FROM {T} WHERE id='{c2}';") == '121.50|120.00')
+    base.sql(f"UPDATE {T} SET status='confirmed', provider_status='CONFIRMED', confirmed_at=now(), net_value=118.01, fee_amount=1.99 WHERE id='{c2}';")
     check(reserve(order(2))['state'] == 'existing_paid' and reserve(order(2))['value'] == '120.00')
-    fail(f"UPDATE {T} SET value=121.505 WHERE id='{c2}';", 'violates check constraint')
+    # Amount and due date can no longer be changed arbitrarily, even on a linked charge.
+    fail(f"UPDATE {T} SET value=121.50 WHERE id='{c2}';", 'ASAAS_CHARGE_AUTHORIZED_TERMS_IMMUTABLE')
+    fail(f"UPDATE {T} SET due_date=due_date+5 WHERE id='{c2}';", 'ASAAS_CHARGE_AUTHORIZED_TERMS_IMMUTABLE')
+    fail(f"UPDATE {T} SET net_value=118.015 WHERE id='{c2}';", 'violates check constraint')
+    check(val(f"SELECT value||'|'||original_value||'|'||(due_date=original_due_date) FROM {T} WHERE id='{c2}';") == '120.00|120.00|true')
     fail(f"UPDATE {T} SET confirmed_at=now()+interval '1 day' WHERE id='{c2}';", 'ASAAS_CHARGE_IDENTITY_IMMUTABLE')
     for back in ('pending', 'viewed', 'overdue', 'cancelled'):
         fail(f"UPDATE {T} SET status='{back}' WHERE id='{c2}';", 'ASAAS_CHARGE_INVALID_TRANSITION')
@@ -270,6 +312,9 @@ def main():
     base.sql(f"UPDATE {T} SET status='refunded', provider_status='REFUNDED' WHERE id='{c2}';")
     check(reserve(order(2))['state'] == 'replacement_not_available')              # no automatic re-issue in this phase
     fail(raw_insert(2), 'ASAAS_CHARGE_REPLACEMENT_NOT_AVAILABLE')
+    base.sql(f"ALTER TABLE {T} DISABLE TRIGGER trg_store_charge_integrity;")     # refunded: the key alone still refuses a second charge
+    fail(raw_insert(2), 'idx_store_charges_one_per_order')
+    base.sql(f"ALTER TABLE {T} ENABLE TRIGGER trg_store_charge_integrity;")
     fail(f"UPDATE {T} SET status='settled' WHERE id='{c2}';", 'ASAAS_CHARGE_INVALID_TRANSITION')
     # Cancelled then restored at the provider.
     r3 = reserve(order(3)); c3 = r3['chargeId']
@@ -277,6 +322,22 @@ def main():
     base.sql(f"UPDATE {T} SET reservation_state='linked', asaas_payment_id='pay_fixture0003', status='pending' WHERE id='{c3}';")
     base.sql(f"UPDATE {T} SET status='cancelled', cancelled_at=now() WHERE id='{c3}';")
     check(reserve(order(3))['state'] == 'replacement_not_available')
+    # Concurrent second-charge attempts after a cancellation: none succeeds, by function or by direct write.
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+        after_cancel = list(pool.map(lambda _: reserve(order(3))['state'], range(8)))
+    check(after_cancel == ['replacement_not_available'] * 8)
+    def try_raw(n):
+        return subprocess.run(['psql', base.DSN, '-X', '-q', '-v', 'ON_ERROR_STOP=1', '-c', raw_insert(n)], env=base.ENV, capture_output=True, text=True)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+        raws = list(pool.map(lambda _: try_raw(3), range(8)))
+    check(all(p.returncode != 0 and ('ASAAS_CHARGE_REPLACEMENT_NOT_AVAILABLE' in p.stderr or 'idx_store_charges_one_per_order' in p.stderr) for p in raws))
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:                    # same after the refund of order 2
+        raws = list(pool.map(lambda _: try_raw(2), range(8)))
+    check(all(p.returncode != 0 for p in raws))
+    check(val(f"SELECT count(*) FROM {T} WHERE order_id IN ('{order(2)}','{order(3)}');") == '2')
+    base.sql(f"ALTER TABLE {T} DISABLE TRIGGER trg_store_charge_integrity;")     # cancelled: the key alone
+    fail(raw_insert(3), 'idx_store_charges_one_per_order')
+    base.sql(f"ALTER TABLE {T} ENABLE TRIGGER trg_store_charge_integrity;")
     base.sql(f"UPDATE {T} SET status='overdue' WHERE id='{c3}';")
     check(reserve(order(3))['state'] == 'existing_overdue')
     # A provider payment id can never be attached to a second charge, in any environment.
@@ -293,10 +354,22 @@ def main():
     for change in (f"store_id='{OTHER}'", "environment='production'", f"store_asaas_account_id='{PROD_ACCOUNT}'",
                    f"store_asaas_customer_id='{PAYER_PROFILE}'", f"order_id='{order(13)}'", "original_value=1.00",
                    "original_due_date=current_date+30", "currency='USD'", f"reserved_by='{OTHER}'", "billing_type='PIX'",
-                   "provider='other'", "value=1.00", "due_date=current_date+30", "created_at=now()-interval '1 day'",
+                   "provider='other'", "created_at=now()-interval '1 day'",
                    "id=gen_random_uuid()"):
         fail(f"UPDATE {T} SET {change} WHERE id='{c1}';", 'ASAAS_CHARGE_IDENTITY_IMMUTABLE')
+    for change in ("value=1.00", "due_date=current_date+30"):
+        fail(f"UPDATE {T} SET {change} WHERE id='{c1}';", 'ASAAS_CHARGE_AUTHORIZED_TERMS_IMMUTABLE')
+    # external_reference: the Phase 1 protection is effective, for the owner and for service_role.
     fail(f"UPDATE {T} SET external_reference='sd_charge_'||gen_random_uuid() WHERE id='{c1}';", 'immutable')
+    fail(f"SET ROLE service_role; UPDATE {T} SET external_reference='sd_charge_'||gen_random_uuid() WHERE id='{c1}';", 'immutable')
+    fail(f"SET ROLE service_role; UPDATE {T} SET external_reference=NULL WHERE id='{c1}';", 'immutable')
+    check(val(f"SELECT external_reference FROM {T} WHERE id='{c1}';") == 'sd_charge_' + c1)
+    # History cannot be emptied either.
+    fail(f"SET ROLE service_role; TRUNCATE {T};", 'permission denied')
+    fail(f"SET ROLE service_role; TRUNCATE public.asaas_order_payer_associations;", 'permission denied')
+    fail(f"TRUNCATE {T} CASCADE;", 'ASAAS_FINANCIAL_HISTORY_IMMUTABLE')
+    fail(f"SET ROLE service_role; DELETE FROM {T} WHERE id='{c1}';", 'ASAAS_CHARGE_HISTORY_IMMUTABLE')
+    check(val("SELECT has_table_privilege('service_role','public.store_charges','SELECT,INSERT,UPDATE')::text||'|'||has_table_privilege('service_role','public.store_charges','TRUNCATE')::text;") == 'true|false')
     fail(f"DELETE FROM {T} WHERE id='{c1}';", 'ASAAS_CHARGE_HISTORY_IMMUTABLE')
     fail(f"DELETE FROM public.orders WHERE id='{order(1)}';", 'violates foreign key constraint')
     fail(f"DELETE FROM public.store_asaas_customers WHERE id='{PAYER}';", 'violates foreign key constraint')
@@ -315,10 +388,12 @@ def main():
     fail(raw_insert(13, env='production'), 'violates foreign key constraint')
     base.sql(f"ALTER TABLE {T} ENABLE TRIGGER trg_store_charge_integrity;")
     # Same order may hold one Sandbox and one Production charge; each environment keeps its own single slot.
-    check(reserve(order(13))['state'] == 'reserved')
-    base.sql(raw_insert(13, env='production', account=PROD_ACCOUNT, payer=PAYER_PROD))
-    check(val(f"SELECT count(*) FROM {T} WHERE order_id='{order(13)}';") == '2')
-    fail(raw_insert(13, env='production', account=PROD_ACCOUNT, payer=PAYER_PROD), 'ASAAS_CHARGE_REPLACEMENT_NOT_AVAILABLE')
+    check(reserve(order(6), payer=PAYER_B)['state'] == 'reserved')
+    prod = dict(env='production', account=PROD_ACCOUNT, payer=PAYER_PROD, extra_cols=',customer_profile_id', extra_vals=f",'{PROFILE_B}'")
+    base.sql(raw_insert(6, **prod))
+    check(val(f"SELECT count(*) FROM {T} WHERE order_id='{order(6)}';") == '2')
+    fail(raw_insert(6, **prod), 'ASAAS_CHARGE_REPLACEMENT_NOT_AVAILABLE')
+    fail(raw_insert(13, env='production', account=PROD_ACCOUNT, payer=PAYER_PROD), 'ASAAS_CHARGE_PAYER_ORDER_MISMATCH')
 
     # 14. Legitimate commercial deletion keeps the financial history.
     r5 = reserve(order(5), payer=PAYER_PROFILE); c5 = r5['chargeId']
@@ -338,12 +413,12 @@ def main():
     fail(raw_insert(14, extra_cols=',status', extra_vals=",'pending'"), 'ASAAS_CHARGE_INVALID_RESERVATION')
     fail(raw_insert(14, extra_cols=',asaas_payment_id', extra_vals=",'pay_fixture0014'"), 'violates check constraint')
     fail(raw_insert(14, extra_cols=',provider', extra_vals=",'other'"), 'ASAAS_CHARGE_INVALID_RESERVATION')
-    fail(raw_insert(14, extra_cols=',external_reference', extra_vals=",'not-opaque'"), 'violates check constraint')
+    fail(raw_insert(14, extra_cols=',external_reference', extra_vals=",'not-opaque'"), 'ASAAS_CHARGE_INVALID_RESERVATION')
+    fail(raw_insert(14, extra_cols=',external_reference', extra_vals=",'sd_charge_'||gen_random_uuid()"), 'ASAAS_CHARGE_INVALID_RESERVATION')
     check(val(f"SELECT count(*) FROM {T} WHERE order_id='{order(14)}';") == '0')
 
     # 16. Nothing commercial was touched; no operational authorization exists for charges.
-    check(val("SELECT count(*) FROM public.orders WHERE status<>'pending' OR payment_status<>'pending';") == '0')
-    check(val("SELECT count(*) FROM public.orders;") == '17')
+    check(val("SELECT count(*) FROM public.orders;") == str(TOTAL_ORDERS))
     check(val("SELECT count(*) FROM pg_proc WHERE proname ~ '(authorize|claim|complete)_asaas_charge';") == '0')
     check(val("SELECT count(*) FROM public.asaas_customer_send_authorizations;") == '0')
 
@@ -354,11 +429,94 @@ def main():
     check(again_payer['state'] == 'existing' and again_payer['customerId'] == PAYER)
     check(reserve(order(17), payer=payer_new['customerId'])['state'] == 'payer_not_linked')
 
+    # 18. Financial eligibility of the order (real situations of the orders table only).
+    T_ORD = 'public.orders'
+    for n, change in ((20, "status='paid'"), (21, "status='confirmed', payment_status='approved'"), (22, "status='cancelled'"),
+                      (23, "status='delivered'"), (24, "payment_status='aguardando_combinar'"), (25, "status='cancelled', payment_status='expired'")):
+        base.sql(f"UPDATE {T_ORD} SET {change} WHERE id='{order(n)}';")
+        check(reserve(order(n))['state'] == 'order_not_eligible')
+    # Conflicting payments in the existing payment means.
+    base.sql(f"""UPDATE {T_ORD} SET pix_payment_id='pix-fixture' WHERE id='{order(30)}';
+      UPDATE {T_ORD} SET pix_payment_status='approved' WHERE id='{order(31)}';
+      UPDATE {T_ORD} SET boleto_payment_status='pending' WHERE id='{order(32)}';
+      UPDATE {T_ORD} SET card_payment_id='card-fixture' WHERE id='{order(33)}';
+      INSERT INTO public.pix_payments(order_id,status) VALUES('{order(34)}','pending'),('{order(35)}','approved'),('{order(39)}','expired'),('{order(39)}','cancelled');
+      INSERT INTO public.boleto_payments(order_id,status) VALUES('{order(36)}','pending');
+      INSERT INTO public.checkout_payment_attempts(order_id,state) VALUES('{order(37)}','ready'),('{order(38)}','unknown'),('{order(39)}','rejected'),('{order(39)}','expired'),('{order(40)}','approved');
+      WITH b AS (INSERT INTO public.boleto_payments(order_id,status) VALUES('{order(40)}','paid') RETURNING id)
+        UPDATE {T_ORD} SET boleto_payment_id=(SELECT id FROM b) WHERE id='{order(40)}';""")
+    for n in (30, 31, 32, 33, 34, 35, 36, 37, 38, 40):
+        check(reserve(order(n))['state'] == 'payment_conflict')
+    check(reserve(order(39))['state'] == 'reserved')            # only closed legacy attempts: still an open obligation
+    check(val(f"SELECT count(*) FROM {T} WHERE order_id IN ({','.join(repr(order(n)) for n in (20,21,22,23,24,25,30,31,32,33,34,35,36,37,38,40))});") == '0')
+    # An existing charge is still reported after the order was paid by another means; nothing new is issued.
+    base.sql(f"UPDATE {T_ORD} SET status='paid', payment_status='approved', pix_payment_status='approved' WHERE id='{order(39)}';")
+    late = reserve(order(39))
+    check(late['state'] == 'reservation_exists' and 'attemptToken' not in late)
+    check(json.loads(val(f"SELECT public.get_asaas_charge_reservation('{MASTER}','{STORE}','sandbox','{ACCOUNT}','{order(39)}');"))['state'] == 'found')
+    check(val(f"SELECT status||'|'||payment_status FROM {T_ORD} WHERE id='{order(39)}';") == 'paid|approved')   # function never writes orders
+
+    # 19. Visitor identity: NULL on both sides proves nothing; only the explicit association does.
+    check(reserve(order(18))['state'] == 'guest_identity_not_proven')
+    check(reserve(order(18), payer=PAYER_GUEST2)['state'] == 'guest_identity_not_proven')
+    check(reserve(order(17), payer=PAYER_GUEST2)['state'] == 'guest_identity_not_proven')   # associated to another payer
+    fail(raw_insert(18), 'ASAAS_CHARGE_GUEST_IDENTITY_NOT_PROVEN')
+    fail(raw_insert(17, payer=PAYER_GUEST2), 'ASAAS_CHARGE_GUEST_IDENTITY_NOT_PROVEN')
+    fail(associate_sql(18, payer=PAYER_GUEST2), 'asaas_order_payer_associations_homologation_check')   # wrongly associated visitor payer
+    fail(associate_sql(7, store=OTHER, account=OTHER_ACCOUNT, payer=PAYER_OTHER), 'asaas_order_payer_associations_homologation_check')
+    fail(associate_sql(7), 'ASAAS_ORDER_PAYER_ASSOCIATION_INVALID')                        # order of another store
+    fail(associate_sql(53), 'ASAAS_ORDER_PAYER_ASSOCIATION_INVALID')                       # order of a registered customer
+    fail(associate_sql(17), 'asaas_order_payer_associations_order_key')                    # one association per order
+    fail(f"UPDATE public.asaas_order_payer_associations SET order_id='{order(18)}' WHERE order_id='{order(17)}';", 'ASAAS_ORDER_PAYER_ASSOCIATION_IMMUTABLE')
+    fail(f"DELETE FROM public.asaas_order_payer_associations WHERE order_id='{order(17)}';", 'ASAAS_ORDER_PAYER_ASSOCIATION_IMMUTABLE')
+    for role in ('anon', 'authenticated'):
+        fail(f'SET ROLE {role}; SELECT * FROM public.asaas_order_payer_associations;', 'permission denied')
+    check(val("SELECT relrowsecurity::text||'|'||(SELECT count(*) FROM pg_policies WHERE tablename='asaas_order_payer_associations') FROM pg_class WHERE oid='public.asaas_order_payer_associations'::regclass;") == 'true|0')
+    check(val(f"SELECT count(*) FROM {T} WHERE order_id='{order(18)}';") == '0')
+    check(reserve(order(17))['state'] == 'reserved')                                       # the associated payer is accepted
+
+    # 20. Real concurrent changes of amount, customer and financial situation.
+    def timed(sql_text, delay=0.0, out=None, key=None):
+        time.sleep(delay)
+        started = time.monotonic()
+        result = base.sql(sql_text)
+        out[key] = (result, time.monotonic() - started)
+    def race(first_sql, second_sql):
+        out = {}
+        a = threading.Thread(target=timed, args=(first_sql, 0.0, out, 'first'))
+        b = threading.Thread(target=timed, args=(second_sql, 0.5, out, 'second'))
+        a.start(); b.start(); a.join(); b.join()
+        return out
+    hold = "SELECT pg_sleep(1.6);"
+    # a) reservation holds the order: a concurrent change of amount and situation waits and cannot leak in.
+    out = race(f"{reserve_sql(order(50))} {hold}", f"UPDATE {T_ORD} SET total_amount=99.99, payment_status='approved' WHERE id='{order(50)}' RETURNING 'updated';")
+    check(out['second'][1] > 0.8)                                                           # the update had to wait
+    check(val(f"SELECT original_value||'|'||value FROM {T} WHERE order_id='{order(50)}';") == '50.00|50.00')
+    check(val(f"SELECT total_amount||'|'||payment_status FROM {T_ORD} WHERE id='{order(50)}';") == '99.99|approved')
+    # b) the order is being paid: the reservation waits and then sees the committed situation.
+    out = race(f"BEGIN; UPDATE {T_ORD} SET payment_status='approved', status='confirmed' WHERE id='{order(51)}'; {hold} COMMIT;", reserve_sql(order(51)))
+    check(out['second'][1] > 0.8 and json.loads(out['second'][0])['state'] == 'order_not_eligible')
+    # c) the amount is being changed: the reservation uses only the committed amount.
+    out = race(f"BEGIN; UPDATE {T_ORD} SET total_amount=75.25 WHERE id='{order(52)}'; {hold} COMMIT;", reserve_sql(order(52)))
+    r52 = json.loads(out['second'][0])
+    check(out['second'][1] > 0.8 and r52['state'] == 'reserved' and r52['value'] == '75.25')
+    # d) the customer is being changed: the reservation sees the committed customer.
+    out = race(f"BEGIN; UPDATE {T_ORD} SET customer_id=NULL WHERE id='{order(53)}'; {hold} COMMIT;", reserve_sql(order(53), payer=PAYER_B))
+    check(out['second'][1] > 0.8 and json.loads(out['second'][0])['state'] == 'payer_order_mismatch')
+    # e) a legacy payment row cannot slip in while the reservation is being decided.
+    out = race(f"{reserve_sql(order(54))} {hold}", f"INSERT INTO public.pix_payments(order_id,status) VALUES('{order(54)}','pending') RETURNING 'inserted';")
+    check(out['second'][1] > 0.8 and json.loads(out['first'][0])['state'] == 'reserved')
+    # f) reservation rolled back while an update waits: nothing reserved, update applied.
+    check(val(f"SELECT count(*) FROM {T} WHERE order_id IN ('{order(51)}','{order(53)}');") == '0')
+
     # 17. Re-running the hardening over existing financial rows is refused instead of deleting anything.
     p = subprocess.run(['psql', base.DSN, '-X', '-v', 'ON_ERROR_STOP=1', '-f', str(PROPOSAL)], env=base.ENV, capture_output=True, text=True)
     check(p.returncode != 0 and 'ASAAS_PHASE61_REQUIRES_EMPTY_STORE_CHARGES' in p.stderr)
 
     print(f'ALL ASAAS PHASE 6.1 CHARGE RESERVATION DB CHECKS PASSED ({CHECKS} checks; 8 concurrent reservations; localhost only)')
+
+
+TOTAL_ORDERS = 0
 
 
 if __name__ == '__main__':

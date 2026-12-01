@@ -13,7 +13,10 @@
 - [ ] Manutenção — limitação residual aceita pelo usuário: com bloqueio total do armazenamento o navegador não permite apagar a cópia antiga do carrinho; itens removidos durante o bloqueio podem voltar após liberar e recarregar. Não criar nova arquitetura de persistência; coberto apenas pelo aviso ao consumidor.
 - [x] Hotfix de armazenamento publicado em 01/12/2026 03:09 UTC (versão `b6201046`) e conferido em shopdrive.com.br: 45/45 rotas×cenários, carrinho, checkout e avisos. Hotfix encerrado.
 - [ ] Com armazenamento cheio, novo login é recusado com mensagem (sessão não pode ser gravada); depende do arquivo de sessão mantido pela plataforma — aguardando decisão do usuário.
-- [x] Fase 6.1 (01/12): proposta de reforço de `store_charges` em `docs/asaas-phase61-charge-reservation-review.sql` (SHA-256 `c739b917…031c`), 163 verificações em PostgreSQL descartável + regressões das Fases 1/3/5.1/5.2; NADA aplicado, zero chamadas Asaas.
+- [x] Fase 6.1 (01/12): proposta revisada de reforço de `store_charges` em `docs/asaas-phase61-charge-reservation-review.sql` (SHA-256 `f64eec07…d5bd6`; substitui `c739b917…`): elegibilidade financeira do pedido, pedido com FOR UPDATE, associação explícita para visitante, uma cobrança por loja/ambiente/pedido, valor/vencimento fixos, TRUNCATE revogado. 231 verificações em PostgreSQL descartável + regressões; NADA aplicado, zero chamadas Asaas.
+- [ ] Fase 6.3 (requisito obrigatório): revalidar a situação financeira do pedido antes do POST, incluindo conflitos com outros meios de pagamento.
+- [ ] Pré-requisito para liberar a lojistas: identificação fiscal segura de compradores visitantes.
+- [ ] Limites provisórios de homologação (mínimo R$ 5,00, vencimento até 60 dias, lease 15 min) dependem de validação oficial antes do primeiro boleto.
 - [ ] Fase 6.1 — aplicar a migration e concluir a implementação: aguardando aprovação explícita do SQL pelo usuário. Fase 6.2 não iniciada.
 
 ## Fase 5.2 — Primeira criação efetiva autorizada — 2026-11-29
