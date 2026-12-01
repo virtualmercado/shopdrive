@@ -1,5 +1,15 @@
 # Roadmap — Custom Domains V2: provisionamento automático Cloudflare + ingress multi-hostname
 
+## Checkpoint 01 — Publicação e manutenção — 2026-12-01
+
+- [x] Versão candidata `23d8d8af` publicada em shopdrive.com.br em 01/12/2026 01:54 UTC (única diferença: `previewAuthStorage.ts`); sem alteração de código, banco, migrations, permissões, credenciais ou flags; zero chamadas Asaas.
+- [x] Pós-publicação: site e www disponíveis, sessão/recarregamento/saída, painel, lojas públicas, 2 flags visuais Asaas, gate `false`, 0 autorizações disponíveis e Production recusado (403) confirmados. Login com senha real não executado (sem credenciais em testes).
+- [ ] Manutenção (não bloqueante): `scripts/test-marca-secondary-billing.py` falha por motivos do próprio teste (endereço interno de carregamento e fatura fictícia com vencimento fixo em 20/10/2026, hoje fora da tolerância) — aguardando autorização.
+- [ ] Manutenção (não bloqueante): arquivos de navegador em `e2e/` são coletados pelo executor de testes unitários e aparecem como 4 "arquivos com falha" sem nenhum teste falhar — aguardando autorização.
+- [ ] Manutenção (não bloqueante): painel Master de domínios próprios ainda sem "Reprocessar SSL" e sem redirecionamento 301 (pedidos em janeiro) — aguardando decisão do usuário.
+- [ ] Achado na verificação pós-publicação (anterior a esta versão, não é regressão): com armazenamento do navegador totalmente bloqueado o site fica em branco; a camada de sessão tolera o bloqueio, mas `CookieConsentBanner.tsx` e `TemplatePreviewContext.tsx` leem o armazenamento sem proteção — correção exige código, aguardando autorização.
+- [ ] Fase 6.1 não iniciada — aguardando autorização explícita.
+
 ## Fase 5.2 — Primeira criação efetiva autorizada — 2026-11-29
 
 - [x] Gate temporário restrito ao Master, identidade sintética única, loja/subconta Sandbox e prazo; 122 testes Deno (39 focados) e 84 verificações SQL/concorrência em PostgreSQL descartável aprovados sem rede externa.
