@@ -11,7 +11,7 @@
 - [x] Pendências do hotfix (01/12, prévia): item removido não volta ao carrinho com armazenamento cheio (cópia antiga apagada; o que a página gravou/removeu por último prevalece) e o checkout avisa o consumidor quando o navegador não guarda os dados. Limite: com bloqueio total a cópia antiga não pode ser apagada e volta se o bloqueio for retirado e a página recarregada. 771 testes; navegador em 5 cenários, computador e celular.
 - [x] Aviso complementado (01/12): carrinho e checkout informam que alterações feitas durante o bloqueio podem não ser preservadas, que itens salvos antes podem reaparecer após liberar o armazenamento e recarregar, e pedem para conferir os itens; oculto com armazenamento normal.
 - [ ] Manutenção — limitação residual aceita pelo usuário: com bloqueio total do armazenamento o navegador não permite apagar a cópia antiga do carrinho; itens removidos durante o bloqueio podem voltar após liberar e recarregar. Não criar nova arquitetura de persistência; coberto apenas pelo aviso ao consumidor.
-- [ ] Publicação do hotfix de armazenamento — aguardando autorização do usuário.
+- [x] Hotfix de armazenamento publicado em 01/12/2026 03:09 UTC (versão `b6201046`) e conferido em shopdrive.com.br: 45/45 rotas×cenários, carrinho, checkout e avisos. Hotfix encerrado.
 - [ ] Com armazenamento cheio, novo login é recusado com mensagem (sessão não pode ser gravada); depende do arquivo de sessão mantido pela plataforma — aguardando decisão do usuário.
 - [ ] Fase 6.1 não iniciada — aguardando autorização explícita.
 
