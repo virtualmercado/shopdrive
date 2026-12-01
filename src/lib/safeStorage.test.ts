@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { resetSafeStorageMemory, safeStorageGet, safeStorageRemove, safeStorageSet } from "./safeStorage";
+import { getStorageHealth, resetSafeStorageMemory, safeStorageGet, safeStorageRemove, safeStorageSet } from "./safeStorage";
+import { checkoutStorageNotice } from "./checkoutStorageNotice";
 
 const security = (): never => { throw new DOMException("The operation is insecure.", "SecurityError"); };
 const quota = (): never => { throw new DOMException("The quota has been exceeded.", "QuotaExceededError"); };
@@ -64,5 +65,55 @@ describe("safeStorage", () => {
     expect(safeStorageGet("session", "k")).toBe("v");
     safeStorageRemove("session", "k");
     expect(safeStorageGet("session", "k")).toBeNull();
+  });
+  it("does not bring back an older saved copy after a newer write fails on full storage", () => {
+    const full = fakeStorage({ setItem: quota });
+    full.data.set("cart", "one item");
+    vi.stubGlobal("window", { localStorage: full, sessionStorage: fakeStorage() });
+    expect(safeStorageSet("local", "cart", "empty")).toBe(false);
+    expect(full.data.has("cart")).toBe(false); // stale copy dropped, so a reload cannot restore it
+    expect(safeStorageGet("local", "cart")).toBe("empty");
+  });
+
+  it("keeps a removal for the page when the browser will not delete the older copy", () => {
+    const stuck = fakeStorage({ setItem: security, removeItem: security });
+    stuck.data.set("cart", "one item");
+    vi.stubGlobal("window", { localStorage: stuck, sessionStorage: fakeStorage() });
+    expect(safeStorageSet("local", "cart", "empty")).toBe(false);
+    expect(safeStorageGet("local", "cart")).toBe("empty");
+    safeStorageRemove("local", "cart");
+    expect(safeStorageGet("local", "cart")).toBeNull();
+  });
+
+  it("reports which storage is not keeping data, and the checkout guidance follows it", () => {
+    vi.stubGlobal("window", { localStorage: fakeStorage(), sessionStorage: fakeStorage() });
+    expect(getStorageHealth()).toBe("ok");
+    expect(checkoutStorageNotice("ok")).toBeNull();
+
+    resetSafeStorageMemory();
+    vi.stubGlobal("window", { get localStorage() { return security(); }, sessionStorage: fakeStorage() });
+    expect(getStorageHealth()).toBe("local");
+    expect(checkoutStorageNotice("local")).toContain("será perdido se você recarregar");
+
+    resetSafeStorageMemory();
+    vi.stubGlobal("window", { localStorage: fakeStorage(), sessionStorage: fakeStorage({ setItem: quota }) });
+    expect(getStorageHealth()).toBe("session");
+    expect(checkoutStorageNotice("session")).toContain("finalização do pedido pode ficar indisponível");
+
+    resetSafeStorageMemory();
+    vi.stubGlobal("window", { get localStorage() { return security(); }, get sessionStorage() { return security(); } });
+    expect(getStorageHealth()).toBe("both");
+  });
+
+  it("flags storage as not persisting once a real write falls back to memory", () => {
+    let fail = false;
+    const local = fakeStorage();
+    const original = local.setItem as (k: string, v: string) => void;
+    local.setItem = ((k: string, v: string) => { if (fail) quota(); original(k, v); }) as never;
+    vi.stubGlobal("window", { localStorage: local, sessionStorage: fakeStorage() });
+    expect(getStorageHealth()).toBe("ok");
+    fail = true;
+    safeStorageSet("local", "cart", "big");
+    expect(getStorageHealth()).toBe("local");
   });
 });

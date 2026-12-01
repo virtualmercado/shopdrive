@@ -1,5 +1,5 @@
 import { usePublicStoreIdentity, useStorePath } from "@/contexts/PublicStoreRuntime";
-import { useState, useEffect, useRef, useCallback } from "react";
+import { useState, useEffect, useRef, useCallback, useSyncExternalStore } from "react";
 import { useNavigate } from "react-router-dom";
 import { CartProvider, useCart } from "@/contexts/CartContext";
 import { Button } from "@/components/ui/button";
@@ -10,8 +10,11 @@ import { logAuditEvent } from "@/lib/auditLog";
 import { toast } from "sonner";
 import { attemptStorageKey, loadCheckoutAttempt, saveCheckoutAttempt, CARD_MESSAGES, safeCardMessage } from "@/lib/checkoutAttempt";
 import type { CheckoutAttempt } from "@/lib/checkoutAttempt";
+import { getStorageHealth, subscribeStorageHealth } from "@/lib/safeStorage";
+import { checkoutStorageNotice } from "@/lib/checkoutStorageNotice";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { z } from "zod";
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, AlertTriangle } from "lucide-react";
 import { trackStoreEvent } from "@/hooks/useStoreEvents";
 import { useCoupon } from "@/hooks/useCoupon";
 import { getCheckoutPendingRequirements, getCheckoutPendingMessage, canDeferDelivery, isDeliveryDeferred, DELIVERY_TO_BE_AGREED_LABEL } from "@/lib/checkoutValidation";
@@ -79,6 +82,7 @@ const CheckoutContent = () => {
   const storePath = useStorePath();
   const navigate = useNavigate();
   const { cart, getTotal, clearCart, updateQuantity, removeFromCart } = useCart();
+  const storageHealth = useSyncExternalStore(subscribeStorageHealth, getStorageHealth, () => "ok" as const);
   const { user, signIn, signUp } = useCustomerAuth();
   
   const [loading, setLoading] = useState(false);
@@ -1220,6 +1224,7 @@ const CheckoutContent = () => {
   };
 
   const primaryColor = storeData?.primary_color || "#6a1b9a";
+  const storageNotice = checkoutStorageNotice(storageHealth);
 
   if (cart.length === 0) {
     return (
@@ -1297,6 +1302,14 @@ const CheckoutContent = () => {
             Voltar para a loja
           </Button>
         </div>
+
+        {storageNotice && (
+          <Alert variant="destructive" className="mb-4 bg-white" data-testid="checkout-storage-notice">
+            <AlertTriangle className="h-4 w-4" />
+            <AlertTitle>Seu navegador não está guardando os dados desta compra</AlertTitle>
+            <AlertDescription>{storageNotice}</AlertDescription>
+          </Alert>
+        )}
 
         {/* Order Summary Header */}
         <OrderSummaryHeader

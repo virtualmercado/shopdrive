@@ -8,6 +8,7 @@
 - [ ] Manutenção (não bloqueante): arquivos de navegador em `e2e/` são coletados pelo executor de testes unitários e aparecem como 4 "arquivos com falha" sem nenhum teste falhar — aguardando autorização.
 - [ ] Manutenção (não bloqueante): painel Master de domínios próprios ainda sem "Reprocessar SSL" e sem redirecionamento 301 (pedidos em janeiro) — aguardando decisão do usuário.
 - [x] Hotfix 01/12 (prévia): tela branca com armazenamento bloqueado/cheio corrigida via `src/lib/safeStorage.ts` (memória só durante a visita) no aviso de cookies, no cabeçalho da loja e no carrinho; pré-visualização de modelos já estava protegida. 5 cenários de armazenamento × 9 rotas sem erro fatal; 767 testes e build OK; zero chamadas Asaas, zero gravações.
+- [x] Pendências do hotfix (01/12, prévia): item removido não volta ao carrinho com armazenamento cheio (cópia antiga apagada; o que a página gravou/removeu por último prevalece) e o checkout avisa o consumidor quando o navegador não guarda os dados. Limite: com bloqueio total a cópia antiga não pode ser apagada e volta se o bloqueio for retirado e a página recarregada. 771 testes; navegador em 5 cenários, computador e celular.
 - [ ] Publicação do hotfix de armazenamento — aguardando autorização do usuário.
 - [ ] Com armazenamento cheio, novo login é recusado com mensagem (sessão não pode ser gravada); depende do arquivo de sessão mantido pela plataforma — aguardando decisão do usuário.
 - [ ] Fase 6.1 não iniciada — aguardando autorização explícita.
