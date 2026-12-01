@@ -1,4 +1,5 @@
 import { useStorePath } from "@/contexts/PublicStoreRuntime";
+import { safeStorageSet } from "@/lib/safeStorage";
 import { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { Search, User, ShoppingCart, Menu, X } from "lucide-react";
@@ -67,7 +68,7 @@ const StoreHeader = ({
   // Keep current store context for /buscar route
   useEffect(() => {
     if (storeSlug) {
-      sessionStorage.setItem("vm_active_store_slug", storeSlug);
+      safeStorageSet("session", "vm_active_store_slug", storeSlug);
     }
   }, [storeSlug]);
 
@@ -93,7 +94,7 @@ const StoreHeader = ({
     if (!q) return;
 
     if (storeSlug) {
-      sessionStorage.setItem("vm_active_store_slug", storeSlug);
+      safeStorageSet("session", "vm_active_store_slug", storeSlug);
     }
 
     navigate(`/buscar?q=${encodeURIComponent(q)}`, {

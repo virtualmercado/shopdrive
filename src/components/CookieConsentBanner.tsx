@@ -5,6 +5,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
 import { Cookie, Settings, X } from "lucide-react";
+import { safeStorageGet, safeStorageSet } from "@/lib/safeStorage";
 
 interface CookiePreferences {
   necessary: boolean;
@@ -26,14 +27,14 @@ const CookieConsentBanner = () => {
 
   useEffect(() => {
     // Check if user has already given consent
-    const consent = localStorage.getItem(COOKIE_CONSENT_KEY);
+    const consent = safeStorageGet("local", COOKIE_CONSENT_KEY);
     if (!consent) {
       // Delay banner display slightly for better UX
       const timer = setTimeout(() => setIsVisible(true), 1000);
       return () => clearTimeout(timer);
     } else {
       // Load saved preferences
-      const savedPrefs = localStorage.getItem(COOKIE_PREFERENCES_KEY);
+      const savedPrefs = safeStorageGet("local", COOKIE_PREFERENCES_KEY);
       if (savedPrefs) {
         try {
           setPreferences(JSON.parse(savedPrefs));
@@ -73,15 +74,17 @@ const CookieConsentBanner = () => {
     setShowSettings(false);
   };
 
+  // When the browser blocks storage the choice is kept for this visit only and
+  // asked again after a reload; an unreadable choice is never treated as consent.
   const saveConsent = (prefs: CookiePreferences) => {
-    localStorage.setItem(COOKIE_CONSENT_KEY, "true");
-    localStorage.setItem(COOKIE_PREFERENCES_KEY, JSON.stringify(prefs));
+    safeStorageSet("local", COOKIE_CONSENT_KEY, "true");
+    safeStorageSet("local", COOKIE_PREFERENCES_KEY, JSON.stringify(prefs));
   };
 
   // Function to open settings modal (can be called from footer link)
   const openCookieSettings = () => {
     // Load current preferences
-    const savedPrefs = localStorage.getItem(COOKIE_PREFERENCES_KEY);
+    const savedPrefs = safeStorageGet("local", COOKIE_PREFERENCES_KEY);
     if (savedPrefs) {
       try {
         setPreferences(JSON.parse(savedPrefs));

@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useState, useEffect, useMemo, ReactNode } from "react";
+import { safeStorageGet, safeStorageRemove, safeStorageSet } from "@/lib/safeStorage";
 import { usePublicStoreIdentity } from "@/contexts/PublicStoreRuntime";
 
 export interface CartItem {
@@ -94,13 +95,11 @@ const sanitizeItems = (items: unknown): CartItem[] => {
  */
 const loadCart = (storeKey: string): CartItem[] => {
   if (typeof window === "undefined" || !storeKey) return [];
+  safeStorageRemove("local", LEGACY_CART_KEY);
   try {
-    localStorage.removeItem(LEGACY_CART_KEY);
-  } catch {
-    /* ignore */
-  }
-  try {
-    const raw = localStorage.getItem(storageKeyFor(storeKey));
+    // Falls back to this page's memory when the browser blocks or fills storage,
+    // so the cart survives navigation inside the store (not a reload).
+    const raw = safeStorageGet("local", storageKeyFor(storeKey));
     if (!raw) return [];
     const parsed = JSON.parse(raw) as PersistedCart;
     if (!parsed || parsed.storeKey !== storeKey) return [];
@@ -125,7 +124,7 @@ export const CartProvider = ({
     const fromRoute = identity.storeSlug?.trim();
     if (fromRoute) return fromRoute;
     if (typeof window !== "undefined") {
-      return sessionStorage.getItem("vm_active_store_slug")?.trim() || "";
+      return safeStorageGet("session", "vm_active_store_slug")?.trim() || "";
     }
     return "";
   }, [storeKeyProp, identity.mode, identity.storeSlug]);
@@ -144,11 +143,7 @@ export const CartProvider = ({
   useEffect(() => {
     if (!storeKey || storeKey !== hydratedFor) return;
     const payload: PersistedCart = { version: 2, storeKey, items: cart };
-    try {
-      localStorage.setItem(storageKeyFor(storeKey), JSON.stringify(payload));
-    } catch {
-      /* ignore quota errors */
-    }
+    safeStorageSet("local", storageKeyFor(storeKey), JSON.stringify(payload));
   }, [cart, storeKey, hydratedFor]);
 
   const addToCart = (item: Omit<CartItem, "quantity" | "cartKey">) => {

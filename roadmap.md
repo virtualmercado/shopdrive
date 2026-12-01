@@ -7,7 +7,9 @@
 - [ ] Manutenção (não bloqueante): `scripts/test-marca-secondary-billing.py` falha por motivos do próprio teste (endereço interno de carregamento e fatura fictícia com vencimento fixo em 20/10/2026, hoje fora da tolerância) — aguardando autorização.
 - [ ] Manutenção (não bloqueante): arquivos de navegador em `e2e/` são coletados pelo executor de testes unitários e aparecem como 4 "arquivos com falha" sem nenhum teste falhar — aguardando autorização.
 - [ ] Manutenção (não bloqueante): painel Master de domínios próprios ainda sem "Reprocessar SSL" e sem redirecionamento 301 (pedidos em janeiro) — aguardando decisão do usuário.
-- [ ] Achado na verificação pós-publicação (anterior a esta versão, não é regressão): com armazenamento do navegador totalmente bloqueado o site fica em branco; a camada de sessão tolera o bloqueio, mas `CookieConsentBanner.tsx` e `TemplatePreviewContext.tsx` leem o armazenamento sem proteção — correção exige código, aguardando autorização.
+- [x] Hotfix 01/12 (prévia): tela branca com armazenamento bloqueado/cheio corrigida via `src/lib/safeStorage.ts` (memória só durante a visita) no aviso de cookies, no cabeçalho da loja e no carrinho; pré-visualização de modelos já estava protegida. 5 cenários de armazenamento × 9 rotas sem erro fatal; 767 testes e build OK; zero chamadas Asaas, zero gravações.
+- [ ] Publicação do hotfix de armazenamento — aguardando autorização do usuário.
+- [ ] Com armazenamento cheio, novo login é recusado com mensagem (sessão não pode ser gravada); depende do arquivo de sessão mantido pela plataforma — aguardando decisão do usuário.
 - [ ] Fase 6.1 não iniciada — aguardando autorização explícita.
 
 ## Fase 5.2 — Primeira criação efetiva autorizada — 2026-11-29
