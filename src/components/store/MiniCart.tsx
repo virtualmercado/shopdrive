@@ -1,5 +1,8 @@
 import { useStorePath } from "@/contexts/PublicStoreRuntime";
-import { X, Minus, Plus, Trash2 } from "lucide-react";
+import { useSyncExternalStore } from "react";
+import { X, Minus, Plus, Trash2, AlertTriangle } from "lucide-react";
+import { getStorageHealth, subscribeStorageHealth } from "@/lib/safeStorage";
+import { cartStorageNotice } from "@/lib/checkoutStorageNotice";
 import { Button } from "@/components/ui/button";
 import { useCart } from "@/contexts/CartContext";
 import { useMiniCart } from "@/contexts/MiniCartContext";
@@ -26,6 +29,8 @@ const MiniCart = ({
   const { isOpen, closeMiniCart } = useMiniCart();
   const navigate = useNavigate();
   const { toast } = useToast();
+  const storageHealth = useSyncExternalStore(subscribeStorageHealth, getStorageHealth, () => "ok" as const);
+  const storageNotice = cartStorageNotice(storageHealth);
 
   const buttonRadius = buttonBorderStyle === "straight" ? "rounded-none" : "rounded-lg";
 
@@ -58,6 +63,17 @@ const MiniCart = ({
             <X className="h-5 w-5 text-muted-foreground" />
           </button>
         </div>
+
+        {storageNotice && (
+          <div
+            role="alert"
+            data-testid="cart-storage-notice"
+            className="mx-4 mt-4 flex gap-2 rounded-lg border border-destructive/50 p-3 text-sm text-destructive"
+          >
+            <AlertTriangle className="h-4 w-4 mt-0.5 flex-shrink-0" />
+            <p>{storageNotice}</p>
+          </div>
+        )}
 
         <div className="flex-1 overflow-y-auto p-4 space-y-4">
           {cart.length === 0 ? (

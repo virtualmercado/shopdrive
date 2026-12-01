@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getStorageHealth, resetSafeStorageMemory, safeStorageGet, safeStorageRemove, safeStorageSet } from "./safeStorage";
-import { checkoutStorageNotice } from "./checkoutStorageNotice";
+import { cartStorageNotice, checkoutStorageNotice } from "./checkoutStorageNotice";
 
 const security = (): never => { throw new DOMException("The operation is insecure.", "SecurityError"); };
 const quota = (): never => { throw new DOMException("The quota has been exceeded.", "QuotaExceededError"); };
@@ -115,5 +115,18 @@ describe("safeStorage", () => {
     fail = true;
     safeStorageSet("local", "cart", "big");
     expect(getStorageHealth()).toBe("local");
+  });
+  it("warns in cart and checkout that changes may be lost and older items may return, only when storage fails", () => {
+    expect(cartStorageNotice("ok")).toBeNull();
+    expect(checkoutStorageNotice("ok")).toBeNull();
+    expect(cartStorageNotice("session")).toBeNull(); // the cart itself is still being saved
+    for (const health of ["local", "both"] as const) {
+      for (const text of [cartStorageNotice(health), checkoutStorageNotice(health)]) {
+        expect(text).toContain("Alterações feitas agora podem não ser preservadas");
+        expect(text).toContain("itens salvos anteriormente podem reaparecer");
+        expect(text).toContain("Confira os itens antes de finalizar a compra.");
+      }
+    }
+    expect(checkoutStorageNotice("session")).toContain("Confira os itens antes de finalizar a compra.");
   });
 });
