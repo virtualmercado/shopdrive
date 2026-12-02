@@ -98,8 +98,9 @@ CREATE INDEX idx_store_charges_profile ON public.store_charges (customer_profile
 -- 5b. Explicit payer association for visitor orders (point 3 of the review).
 -- A visitor order carries no fiscal identity, so "no customer" on both sides proves nothing. Such an order
 -- can only be charged when an explicit, immutable association exists here. In this phase the table accepts
--- only the homologation store, Sandbox and the single homologation payer, and NO function writes to it:
--- it stays empty in the real database until a synthetic order is expressly authorized.
+-- only the homologation store, Sandbox and the single homologation payer, and NOTHING can write to it:
+-- no function exists and service_role holds no INSERT. It stays empty until a future, specific administrative
+-- mechanism (validated Master identity, authoritative authorized_by) is implemented in its own phase.
 CREATE TABLE public.asaas_order_payer_associations (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   store_id uuid NOT NULL,
@@ -120,8 +121,9 @@ CREATE TABLE public.asaas_order_payer_associations (
     FOREIGN KEY (store_asaas_customer_id, store_id, environment, store_asaas_account_id)
     REFERENCES public.store_asaas_customers (id, store_id, environment, store_asaas_account_id) ON DELETE RESTRICT
 );
-REVOKE ALL ON public.asaas_order_payer_associations FROM PUBLIC, anon, authenticated;
-GRANT SELECT, INSERT ON public.asaas_order_payer_associations TO service_role;
+-- service_role is revoked explicitly: the schema's default privileges would otherwise give it full access.
+REVOKE ALL ON public.asaas_order_payer_associations FROM PUBLIC, anon, authenticated, service_role;
+GRANT SELECT ON public.asaas_order_payer_associations TO service_role;
 ALTER TABLE public.asaas_order_payer_associations ENABLE ROW LEVEL SECURITY;
 CREATE INDEX idx_asaas_order_payer_associations_order ON public.asaas_order_payer_associations (order_id, store_id);
 CREATE INDEX idx_asaas_order_payer_associations_payer
@@ -325,11 +327,16 @@ BEGIN
 
   -- Financial eligibility, using only the situations the orders table really uses: an open order
   -- (status pending) awaiting payment (payment_status pending). Paid, confirmed, delivered, cancelled,
-  -- approved, expired or "to be arranged" orders are not charged.
-  IF o.status IS DISTINCT FROM 'pending' OR o.payment_status IS DISTINCT FROM 'pending' THEN
+  -- approved, expired or "to be arranged" orders are not charged. "To be arranged" is recognized by both
+  -- real markers: payment_status 'aguardando_combinar' and payment_method 'whatsapp' (older orders of that
+  -- kind were recorded with payment_status 'pending').
+  IF o.status IS DISTINCT FROM 'pending' OR o.payment_status IS DISTINCT FROM 'pending'
+     OR o.payment_method IS NOT DISTINCT FROM 'whatsapp' THEN
     RETURN jsonb_build_object('state', 'order_not_eligible');
   END IF;
   -- Conflicts with the existing payment means (read only; the gateways are not modified).
+  -- The order lock protects this decision only until commit: it does not, by itself, keep another gateway
+  -- from taking a payment afterwards. That exclusivity must be validated before the first charge POST.
   IF o.pix_payment_id IS NOT NULL OR coalesce(o.pix_payment_status, 'pending') <> 'pending'
      OR o.boleto_payment_id IS NOT NULL OR o.boleto_payment_status IS NOT NULL
      OR o.card_payment_id IS NOT NULL
@@ -395,9 +402,42 @@ END; $$;
 REVOKE ALL ON FUNCTION public.get_asaas_charge_reservation(uuid,uuid,text,uuid,uuid) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.get_asaas_charge_reservation(uuid,uuid,text,uuid,uuid) TO service_role;
 
--- 9. Access stays service-role only (re-asserted; RLS remains enabled with no policy).
+-- 9. Minimum privileges (RLS remains enabled with no policy). service_role only reads; it holds no direct
+-- INSERT, UPDATE, DELETE or TRUNCATE. Reservations happen only through reserve_asaas_charge (SECURITY DEFINER,
+-- running with its owner's privileges). Later financial changes need their own specific, authorized and
+-- auditable functions, in their own phases.
 ALTER TABLE public.store_charges ENABLE ROW LEVEL SECURITY;
-REVOKE ALL ON public.store_charges FROM PUBLIC, anon, authenticated;
-GRANT ALL ON public.store_charges TO service_role;
--- History can be neither deleted (row trigger) nor emptied: TRUNCATE is withdrawn and also blocked by trigger.
-REVOKE TRUNCATE ON public.store_charges FROM service_role;
+REVOKE ALL ON public.store_charges FROM PUBLIC, anon, authenticated, service_role;
+GRANT SELECT ON public.store_charges TO service_role;
+
+-- 10. Fail closed: the migration is refused unless the privileges are exactly the intended ones.
+DO $$
+DECLARE v_owner oid; v_priv text;
+BEGIN
+  SELECT proowner INTO v_owner FROM pg_proc
+    WHERE oid = 'public.reserve_asaas_charge(uuid,uuid,text,uuid,uuid,uuid,date)'::regprocedure;
+  -- The owner of the reservation function must be able to lock, read and insert everything it uses.
+  IF NOT (has_table_privilege(v_owner, 'public.store_charges', 'SELECT')
+      AND has_table_privilege(v_owner, 'public.store_charges', 'INSERT')
+      AND has_table_privilege(v_owner, 'public.store_charges', 'UPDATE')
+      AND has_table_privilege(v_owner, 'public.orders', 'SELECT')
+      AND has_table_privilege(v_owner, 'public.orders', 'UPDATE')
+      AND has_table_privilege(v_owner, 'public.store_asaas_customers', 'SELECT')
+      AND has_table_privilege(v_owner, 'public.store_asaas_customers', 'UPDATE')
+      AND has_table_privilege(v_owner, 'public.asaas_order_payer_associations', 'SELECT')
+      AND has_table_privilege(v_owner, 'public.pix_payments', 'SELECT')
+      AND has_table_privilege(v_owner, 'public.boleto_payments', 'SELECT')
+      AND has_table_privilege(v_owner, 'public.checkout_payment_attempts', 'SELECT')) THEN
+    RAISE EXCEPTION 'ASAAS_PHASE61_OWNER_PRIVILEGES_MISSING' USING ERRCODE = '42501';
+  END IF;
+  FOREACH v_priv IN ARRAY ARRAY['INSERT','UPDATE','DELETE','TRUNCATE'] LOOP
+    IF has_table_privilege('service_role', 'public.store_charges', v_priv)
+       OR has_table_privilege('service_role', 'public.asaas_order_payer_associations', v_priv) THEN
+      RAISE EXCEPTION 'ASAAS_PHASE61_DIRECT_WRITE_STILL_GRANTED' USING ERRCODE = '42501';
+    END IF;
+  END LOOP;
+  IF NOT (has_table_privilege('service_role', 'public.store_charges', 'SELECT')
+      AND has_function_privilege('service_role', 'public.reserve_asaas_charge(uuid,uuid,text,uuid,uuid,uuid,date)', 'EXECUTE')) THEN
+    RAISE EXCEPTION 'ASAAS_PHASE61_SERVICE_ACCESS_MISSING' USING ERRCODE = '42501';
+  END IF;
+END $$;

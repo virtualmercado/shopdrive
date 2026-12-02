@@ -17,7 +17,11 @@
 - [ ] Fase 6.3 (requisito obrigatório): revalidar a situação financeira do pedido antes do POST, incluindo conflitos com outros meios de pagamento.
 - [ ] Pré-requisito para liberar a lojistas: identificação fiscal segura de compradores visitantes.
 - [ ] Limites provisórios de homologação (mínimo R$ 5,00, vencimento até 60 dias, lease 15 min) dependem de validação oficial antes do primeiro boleto.
-- [ ] Fase 6.1 — aplicar a migration e concluir a implementação: aguardando aprovação explícita do SQL pelo usuário. Fase 6.2 não iniciada.
+- [x] Fase 6.1 (02/12): ajuste final de permissões. `service_role` só lê `store_charges` e `asaas_order_payer_associations`; reserva só pela RPC; migration termina com verificação fail-closed de privilégios; elegibilidade também recusa `payment_method = 'whatsapp'` (32 pedidos reais "a combinar" antigos estavam `pending/pending`). Novo SHA-256 `2542ca29…b8bc6` (substitui `f64eec07…`). 309 verificações em PostgreSQL descartável (231 + 78); NADA aplicado, zero chamadas Asaas.
+- [ ] Fase 6.1 — aplicar a migration e concluir a implementação: aguardando aprovação explícita do SQL `2542ca29…b8bc6` pelo usuário. Fase 6.2 não iniciada.
+- [ ] Fase 6.1 — decisão do usuário: retirar ou não o `INSERT` padrão do papel interno de manutenção da plataforma nas duas tabelas (fora do escopo do ajuste; mudaria o SHA).
+- [ ] Antes do primeiro POST de cobrança (Fase 6.3): validar a prevenção de pagamentos concorrentes entre gateways; o bloqueio do pedido só protege a reserva até o commit.
+- [ ] Mecanismo administrativo de associação de pagador visitante (Master validado, `authorized_by` autoritativo): não implementado, aguardando fase própria.
 
 ## Fase 5.2 — Primeira criação efetiva autorizada — 2026-11-29
 

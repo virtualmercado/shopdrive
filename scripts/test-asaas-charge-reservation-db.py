@@ -85,6 +85,9 @@ def setup():
       IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='service_role') THEN CREATE ROLE service_role BYPASSRLS; END IF;
     END $$;
     GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role;
+    -- Same default privileges as the hosted schema: new tables and functions are granted to the API roles.
+    ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated, service_role;
+    ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO anon, authenticated, service_role;
     CREATE EXTENSION pgcrypto;
     CREATE SCHEMA IF NOT EXISTS auth;
     CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$ SELECT nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
@@ -96,7 +99,7 @@ def setup():
     CREATE TABLE public.orders(id uuid PRIMARY KEY, store_owner_id uuid NOT NULL,
       customer_id uuid REFERENCES public.customer_profiles(id) ON DELETE SET NULL,
       total_amount numeric NOT NULL CHECK (total_amount >= 0), status text NOT NULL DEFAULT 'pending', payment_status text NOT NULL DEFAULT 'pending',
-      pix_payment_id text, pix_payment_status text DEFAULT 'pending', boleto_payment_id uuid, boleto_payment_status text, card_payment_id text);
+      pix_payment_id text, pix_payment_status text DEFAULT 'pending', boleto_payment_id uuid, boleto_payment_status text, card_payment_id text, payment_method text);
     CREATE TABLE public.pix_payments(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), order_id uuid NOT NULL REFERENCES public.orders(id) ON DELETE CASCADE,
       status text NOT NULL CHECK (status IN ('pending','approved','expired','cancelled')));
     CREATE TABLE public.boleto_payments(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), order_id uuid NOT NULL REFERENCES public.orders(id) ON DELETE CASCADE, status text NOT NULL);
@@ -144,7 +147,10 @@ def setup():
         (34, STORE, None, '40.00'), (35, STORE, None, '40.00'), (36, STORE, None, '40.00'), (37, STORE, None, '40.00'),
         (38, STORE, None, '40.00'), (39, STORE, None, '40.00'), (40, STORE, None, '40.00'),   # payment conflicts
         (50, STORE, None, '50.00'), (51, STORE, None, '50.00'), (52, STORE, None, '50.00'), (53, STORE, PROFILE_B, '50.00'),
-        (54, STORE, None, '50.00'),                                   # concurrency
+        (54, STORE, None, '50.00'), (55, STORE, None, '50.00'),       # concurrency
+        (60, STORE, None, '45.00'), (61, STORE, None, '45.00'), (62, STORE, None, '45.00'), (63, STORE, None, '45.00'),
+        (64, STORE, None, '45.00'), (65, STORE, None, '45.00'), (66, STORE, None, '45.00'), (67, STORE, None, '45.00'),
+        (68, STORE, PROFILE_B, '45.00'),                              # permissions and "to be arranged"
     ]
     global TOTAL_ORDERS
     TOTAL_ORDERS = len(rows)
@@ -152,7 +158,7 @@ def setup():
     base.sql(f"INSERT INTO public.orders(id,store_owner_id,customer_id,total_amount) VALUES {values};")
     # Explicit visitor associations exist only here, in the disposable database.
     for n in (1, 2, 3, 4, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 20, 21, 22, 23, 24, 25,
-              30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 50, 51, 52, 54):
+              30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 50, 51, 52, 54, 55, 60, 61, 62, 63, 64, 65, 66, 67):
         base.sql(associate_sql(n))
 
 
@@ -361,15 +367,16 @@ def main():
         fail(f"UPDATE {T} SET {change} WHERE id='{c1}';", 'ASAAS_CHARGE_AUTHORIZED_TERMS_IMMUTABLE')
     # external_reference: the Phase 1 protection is effective, for the owner and for service_role.
     fail(f"UPDATE {T} SET external_reference='sd_charge_'||gen_random_uuid() WHERE id='{c1}';", 'immutable')
-    fail(f"SET ROLE service_role; UPDATE {T} SET external_reference='sd_charge_'||gen_random_uuid() WHERE id='{c1}';", 'immutable')
-    fail(f"SET ROLE service_role; UPDATE {T} SET external_reference=NULL WHERE id='{c1}';", 'immutable')
+    fail(f"SET ROLE service_role; UPDATE {T} SET external_reference='sd_charge_'||gen_random_uuid() WHERE id='{c1}';", 'permission denied')
+    fail(f"SET ROLE service_role; UPDATE {T} SET external_reference=NULL WHERE id='{c1}';", 'permission denied')
+    fail(f"UPDATE {T} SET external_reference=NULL WHERE id='{c1}';", 'immutable')   # the trigger itself still refuses the owner
     check(val(f"SELECT external_reference FROM {T} WHERE id='{c1}';") == 'sd_charge_' + c1)
     # History cannot be emptied either.
     fail(f"SET ROLE service_role; TRUNCATE {T};", 'permission denied')
     fail(f"SET ROLE service_role; TRUNCATE public.asaas_order_payer_associations;", 'permission denied')
     fail(f"TRUNCATE {T} CASCADE;", 'ASAAS_FINANCIAL_HISTORY_IMMUTABLE')
-    fail(f"SET ROLE service_role; DELETE FROM {T} WHERE id='{c1}';", 'ASAAS_CHARGE_HISTORY_IMMUTABLE')
-    check(val("SELECT has_table_privilege('service_role','public.store_charges','SELECT,INSERT,UPDATE')::text||'|'||has_table_privilege('service_role','public.store_charges','TRUNCATE')::text;") == 'true|false')
+    fail(f"SET ROLE service_role; DELETE FROM {T} WHERE id='{c1}';", 'permission denied')
+    check(val("SELECT has_table_privilege('service_role','public.store_charges','SELECT')::text||'|'||has_table_privilege('service_role','public.store_charges','TRUNCATE')::text;") == 'true|false')
     fail(f"DELETE FROM {T} WHERE id='{c1}';", 'ASAAS_CHARGE_HISTORY_IMMUTABLE')
     fail(f"DELETE FROM public.orders WHERE id='{order(1)}';", 'violates foreign key constraint')
     fail(f"DELETE FROM public.store_asaas_customers WHERE id='{PAYER}';", 'violates foreign key constraint')
@@ -509,11 +516,104 @@ def main():
     # f) reservation rolled back while an update waits: nothing reserved, update applied.
     check(val(f"SELECT count(*) FROM {T} WHERE order_id IN ('{order(51)}','{order(53)}');") == '0')
 
+    # g) the order becomes "to be arranged" while the reservation waits: refused with the committed method.
+    out = race(f"BEGIN; UPDATE {T_ORD} SET payment_method='whatsapp' WHERE id='{order(55)}'; {hold} COMMIT;", reserve_sql(order(55)))
+    check(out['second'][1] > 0.8 and json.loads(out['second'][0])['state'] == 'order_not_eligible')
+
+    permissions_and_arrangement(T, T_ORD, raw_insert, start)
+
     # 17. Re-running the hardening over existing financial rows is refused instead of deleting anything.
     p = subprocess.run(['psql', base.DSN, '-X', '-v', 'ON_ERROR_STOP=1', '-f', str(PROPOSAL)], env=base.ENV, capture_output=True, text=True)
     check(p.returncode != 0 and 'ASAAS_PHASE61_REQUIRES_EMPTY_STORE_CHARGES' in p.stderr)
 
     print(f'ALL ASAAS PHASE 6.1 CHARGE RESERVATION DB CHECKS PASSED ({CHECKS} checks; 8 concurrent reservations; localhost only)')
+
+
+def permissions_and_arrangement(T, T_ORD, raw_insert, start):
+    """Final adjustment: minimum privileges and "to be arranged" orders."""
+    A = 'public.asaas_order_payer_associations'
+    SR = 'SET ROLE service_role; '
+    priv = lambda table, p: val(f"SELECT has_table_privilege('service_role','{table}','{p}')::text;")
+    # 21. service_role: read only on both tables, each privilege checked on its own.
+    for table in (T, A):
+        check(priv(table, 'SELECT') == 'true')
+        for p in ('INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER'):
+            check(priv(table, p) == 'false')
+        for role in ('anon', 'authenticated', 'public'):
+            check(val(f"SELECT count(*) FROM information_schema.role_table_grants WHERE table_schema='public' AND table_name='{table.split('.')[1]}' AND grantee ILIKE '{role}';") == '0')
+        check(val(f"SELECT count(*) FROM information_schema.column_privileges WHERE table_schema='public' AND table_name='{table.split('.')[1]}' AND grantee='service_role' AND privilege_type<>'SELECT';") == '0')
+    # Direct writes by service_role are refused before any trigger runs.
+    before = val(f"SELECT count(*)||'|'||coalesce(md5(string_agg(c::text, ',' ORDER BY id)),'') FROM {T} c;")
+    c1 = val(f"SELECT id FROM {T} WHERE order_id='{order(1)}';")
+    fail(SR + raw_insert(60), 'permission denied for table store_charges')
+    fail(SR + f"UPDATE {T} SET last_error_code='RESULT_UNKNOWN' WHERE id='{c1}';", 'permission denied for table store_charges')
+    fail(SR + f"UPDATE {T} SET status='pending' WHERE id='{c1}';", 'permission denied for table store_charges')
+    fail(SR + start(c1), 'permission denied for table store_charges')
+    fail(SR + f"DELETE FROM {T} WHERE id='{c1}';", 'permission denied for table store_charges')
+    fail(SR + f"TRUNCATE {T};", 'permission denied for table store_charges')
+    fail(SR + f"SELECT id FROM {T} WHERE id='{c1}' FOR UPDATE;", 'permission denied for table store_charges')
+    fail(SR + f"INSERT INTO {T} SELECT * FROM {T} LIMIT 1;", 'permission denied for table store_charges')
+    check(val(f"SELECT count(*)||'|'||coalesce(md5(string_agg(c::text, ',' ORDER BY id)),'') FROM {T} c;") == before)
+    check(val(SR + f"SELECT count(*) > 0 FROM {T};") == 't')                               # reading stays available
+    # Associations: no direct write by service_role, reading allowed, table otherwise unchanged.
+    assoc = val(f"SELECT count(*) FROM {A};")
+    fail(SR + associate_sql(18), 'permission denied for table asaas_order_payer_associations')
+    fail(SR + f"UPDATE {A} SET authorized_by='{OTHER}';", 'permission denied for table asaas_order_payer_associations')
+    fail(SR + f"DELETE FROM {A};", 'permission denied for table asaas_order_payer_associations')
+    fail(SR + f"TRUNCATE {A};", 'permission denied for table asaas_order_payer_associations')
+    check(val(SR + f"SELECT count(*) FROM {A};") == assoc and val(f"SELECT count(*) FROM {A};") == assoc)
+    check(val("SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='public' AND p.prosrc ~* '(insert\\s+into|update|delete\\s+from)\\s+(public\\.)?asaas_order_payer_associations';") == '0')
+    # 22. The legitimate path: service_role reserves and reads only through the functions.
+    sig = 'public.reserve_asaas_charge(uuid,uuid,text,uuid,uuid,uuid,date)'
+    check(val(f"SELECT prosecdef::text||'|'||(proconfig @> ARRAY['search_path=public'])::text FROM pg_proc WHERE oid='{sig}'::regprocedure;") == 'true|true')
+    check(val(f"SELECT (p.proowner = c.relowner)::text FROM pg_proc p, pg_class c WHERE p.oid='{sig}'::regprocedure AND c.oid='{T}'::regclass;") == 'true')
+    for table, p in ((T, 'SELECT'), (T, 'INSERT'), (T, 'UPDATE'), ('public.orders', 'UPDATE'), ('public.store_asaas_customers', 'UPDATE'), (A, 'SELECT')):
+        check(val(f"SELECT has_table_privilege(proowner,'{table}','{p}')::text FROM pg_proc WHERE oid='{sig}'::regprocedure;") == 'true')
+    for role in ('anon', 'authenticated'):
+        check(val(f"SELECT has_function_privilege('{role}','{sig}','EXECUTE')::text;") == 'false')
+    r60 = json.loads(val(SR + reserve_sql(order(60))))
+    check(r60['state'] == 'reserved' and r60['value'] == '45.00' and r60['externalReference'] == 'sd_charge_' + r60['chargeId'])
+    check(val(f"SELECT reservation_state||'|'||status||'|'||reserved_by FROM {T} WHERE id='{r60['chargeId']}';") == f'reserved|creating|{MASTER}')
+    again = json.loads(val(SR + reserve_sql(order(60))))
+    check(again['state'] == 'reservation_exists' and again['chargeId'] == r60['chargeId'] and 'attemptToken' not in again)
+    seen = json.loads(val(SR + f"SELECT public.get_asaas_charge_reservation('{MASTER}','{STORE}','sandbox','{ACCOUNT}','{order(60)}');"))
+    check(seen['state'] == 'found' and seen['reservationState'] == 'reserved')
+    # Every validation still applies when the caller is service_role.
+    fail(SR + reserve_sql(order(61), actor=OTHER), 'ASAAS_CUSTOMER_FORBIDDEN')
+    fail(SR + reserve_sql(order(61), env='production', account=PROD_ACCOUNT, payer=PAYER_PROD), 'ASAAS_CUSTOMER_SCOPE_BLOCKED')
+    fail(SR + reserve_sql(order(7)), 'ASAAS_CHARGE_ORDER_SCOPE_BLOCKED')
+    fail(SR + reserve_sql(order(61), due='current_date + 62'), 'ASAAS_CHARGE_INVALID_DUE_DATE')
+    check(json.loads(val(SR + reserve_sql(order(18))))['state'] == 'guest_identity_not_proven')
+    check(json.loads(val(SR + reserve_sql(order(61), payer=PAYER_B)))['state'] == 'payer_order_mismatch')
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+        results = list(pool.map(lambda _: json.loads(val(SR + reserve_sql(order(61)))), range(8)))
+    states = sorted(r['state'] for r in results)
+    check(states.count('reserved') == 1 and states.count('reservation_exists') == 7 and len({r['chargeId'] for r in results}) == 1)
+    # The commercial profile deletion (owner-run referential action) still works with the reduced grants.
+    r68 = json.loads(val(SR + reserve_sql(order(68), payer=PAYER_B)))
+    check(r68['state'] == 'reserved')
+    base.sql(f"DELETE FROM public.customer_profiles WHERE id='{PROFILE_B}';")
+    check(val(f"SELECT (customer_profile_id IS NULL)::text FROM {T} WHERE id='{r68['chargeId']}';") == 'true')
+
+    # 23. "To be arranged" orders, with the real markers of the orders table.
+    base.sql(f"""UPDATE {T_ORD} SET payment_method='whatsapp' WHERE id='{order(62)}';
+      UPDATE {T_ORD} SET payment_method='whatsapp', payment_status='aguardando_combinar' WHERE id='{order(63)}';
+      UPDATE {T_ORD} SET payment_status='aguardando_combinar' WHERE id='{order(64)}';
+      UPDATE {T_ORD} SET payment_method='boleto' WHERE id='{order(65)}';
+      UPDATE {T_ORD} SET payment_method='whatsapp', status='paid' WHERE id='{order(66)}';""")
+    check(val(f"SELECT status||'|'||payment_status FROM {T_ORD} WHERE id='{order(62)}';") == 'pending|pending')   # as older orders were recorded
+    for n in (62, 63, 64, 66):
+        check(reserve(order(n))['state'] == 'order_not_eligible')
+        check(json.loads(val(SR + reserve_sql(order(n))))['state'] == 'order_not_eligible')
+    check(val(f"SELECT count(*) FROM {T} WHERE order_id IN ({','.join(repr(order(n)) for n in (62, 63, 64, 66))});") == '0')
+    check(reserve(order(65))['state'] == 'reserved')                                       # boleto order stays eligible
+    # An order charged first and turned into "to be arranged" later keeps its charge visible, with no new issue.
+    base.sql(f"UPDATE {T_ORD} SET payment_method='whatsapp', payment_status='aguardando_combinar' WHERE id='{order(65)}';")
+    check(reserve(order(65))['state'] == 'reservation_exists')
+    check(val(f"SELECT count(*) FROM {T} WHERE order_id='{order(65)}';") == '1')
+    check(val(f"SELECT payment_method||'|'||payment_status||'|'||status FROM {T_ORD} WHERE id='{order(62)}';") == 'whatsapp|pending|pending')   # orders never written
+    # 24. The migration's own final assertion refuses a wrong privilege state.
+    check('ASAAS_PHASE61_DIRECT_WRITE_STILL_GRANTED' in PROPOSAL.read_text() and 'ASAAS_PHASE61_OWNER_PRIVILEGES_MISSING' in PROPOSAL.read_text())
 
 
 TOTAL_ORDERS = 0
