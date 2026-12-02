@@ -409,10 +409,22 @@ GRANT EXECUTE ON FUNCTION public.get_asaas_charge_reservation(uuid,uuid,text,uui
 ALTER TABLE public.store_charges ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.store_charges FROM PUBLIC, anon, authenticated, service_role;
 GRANT SELECT ON public.store_charges TO service_role;
+-- The platform's internal maintenance roles (sandbox_exec and sandbox_exec_nkoogfznnqlnragbauez) receive INSERT
+-- and SELECT on every new table through the schema's default privileges, as direct grants (they are members of
+-- no other role). Only their direct writes on these two tables are withdrawn; reading is kept. Default
+-- privileges, role attributes, memberships, ownership and every other table stay untouched.
+DO $$
+DECLARE v_role text;
+BEGIN
+  FOR v_role IN SELECT rolname FROM pg_roles
+      WHERE rolname IN ('sandbox_exec', 'sandbox_exec_nkoogfznnqlnragbauez') LOOP
+    EXECUTE format('REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON public.store_charges, public.asaas_order_payer_associations FROM %I', v_role);
+  END LOOP;
+END $$;
 
 -- 10. Fail closed: the migration is refused unless the privileges are exactly the intended ones.
 DO $$
-DECLARE v_owner oid; v_priv text;
+DECLARE v_owner oid; v_priv text; v_role text; v_table text;
 BEGIN
   SELECT proowner INTO v_owner FROM pg_proc
     WHERE oid = 'public.reserve_asaas_charge(uuid,uuid,text,uuid,uuid,uuid,date)'::regprocedure;
@@ -440,4 +452,24 @@ BEGIN
       AND has_function_privilege('service_role', 'public.reserve_asaas_charge(uuid,uuid,text,uuid,uuid,uuid,date)', 'EXECUTE')) THEN
     RAISE EXCEPTION 'ASAAS_PHASE61_SERVICE_ACCESS_MISSING' USING ERRCODE = '42501';
   END IF;
+  -- Effective privileges (direct or inherited through any membership): apart from each table's owner and
+  -- superusers, no role may write directly to the two tables.
+  FOREACH v_table IN ARRAY ARRAY['public.store_charges','public.asaas_order_payer_associations'] LOOP
+    FOR v_role IN SELECT r.rolname FROM pg_roles r
+        WHERE NOT r.rolsuper AND r.rolname !~ '^pg_'
+          AND r.oid <> (SELECT relowner FROM pg_class WHERE oid = v_table::regclass) LOOP
+      FOREACH v_priv IN ARRAY ARRAY['INSERT','UPDATE','DELETE','TRUNCATE'] LOOP
+        IF has_table_privilege(v_role, v_table, v_priv) THEN
+          RAISE EXCEPTION 'ASAAS_PHASE61_DIRECT_WRITE_STILL_GRANTED' USING ERRCODE = '42501';
+        END IF;
+      END LOOP;
+    END LOOP;
+    -- The maintenance roles keep the reading they already had.
+    FOR v_role IN SELECT rolname FROM pg_roles
+        WHERE rolname IN ('sandbox_exec', 'sandbox_exec_nkoogfznnqlnragbauez') LOOP
+      IF NOT has_table_privilege(v_role, v_table, 'SELECT') THEN
+        RAISE EXCEPTION 'ASAAS_PHASE61_MAINTENANCE_READ_MISSING' USING ERRCODE = '42501';
+      END IF;
+    END LOOP;
+  END LOOP;
 END $$;

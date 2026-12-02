@@ -83,8 +83,12 @@ def setup():
       IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='anon') THEN CREATE ROLE anon; END IF;
       IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='authenticated') THEN CREATE ROLE authenticated; END IF;
       IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='service_role') THEN CREATE ROLE service_role BYPASSRLS; END IF;
+      -- The platform's internal maintenance roles, as on the hosted database: login, RLS bypass, no membership.
+      IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='sandbox_exec') THEN CREATE ROLE sandbox_exec LOGIN BYPASSRLS; END IF;
+      IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='sandbox_exec_nkoogfznnqlnragbauez') THEN CREATE ROLE sandbox_exec_nkoogfznnqlnragbauez LOGIN BYPASSRLS; END IF;
     END $$;
-    GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role;
+    GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role, sandbox_exec, sandbox_exec_nkoogfznnqlnragbauez;
+    ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT ON TABLES TO sandbox_exec, sandbox_exec_nkoogfznnqlnragbauez;
     -- Same default privileges as the hosted schema: new tables and functions are granted to the API roles.
     ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated, service_role;
     ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO anon, authenticated, service_role;
@@ -614,6 +618,80 @@ def permissions_and_arrangement(T, T_ORD, raw_insert, start):
     check(val(f"SELECT payment_method||'|'||payment_status||'|'||status FROM {T_ORD} WHERE id='{order(62)}';") == 'whatsapp|pending|pending')   # orders never written
     # 24. The migration's own final assertion refuses a wrong privilege state.
     check('ASAAS_PHASE61_DIRECT_WRITE_STILL_GRANTED' in PROPOSAL.read_text() and 'ASAAS_PHASE61_OWNER_PRIVILEGES_MISSING' in PROPOSAL.read_text())
+
+    maintenance_roles(T, T_ORD)
+
+
+MAINT = ('sandbox_exec', 'sandbox_exec_nkoogfznnqlnragbauez')
+TABLES = ('public.store_charges', 'public.asaas_order_payer_associations')
+WRITES = ('INSERT', 'UPDATE', 'DELETE', 'TRUNCATE')
+
+
+def final_assertion():
+    text = PROPOSAL.read_text()
+    start = text.index('-- 10. Fail closed')
+    return text[text.index('DO $$', start):]
+
+
+def maintenance_roles(T, T_ORD):
+    before = CHECKS
+    c1 = val(f"SELECT id FROM {T} ORDER BY created_at LIMIT 1;")
+    # 25. Internal maintenance roles: reading kept, no effective direct write on the two tables.
+    for role in MAINT:
+        check(val(f"SELECT count(*) FROM pg_auth_members WHERE member='{role}'::regrole;") == '0')      # nothing inherited
+        for table in TABLES:
+            check(val(f"SELECT has_table_privilege('{role}','{table}','SELECT')::text;") == 'true')
+            check(int(val(f"SET ROLE {role}; SELECT count(*) FROM {table};")) >= 0)
+            for p in WRITES:
+                check(val(f"SELECT has_table_privilege('{role}','{table}','{p}')::text;") == 'false')
+        R = f'SET ROLE {role}; '
+        fail(R + f"INSERT INTO {T}(store_id) VALUES('{STORE}');", 'permission denied')
+        fail(R + f"UPDATE {T} SET value=value WHERE id='{c1}';", 'permission denied')
+        fail(R + f"DELETE FROM {T} WHERE id='{c1}';", 'permission denied')
+        fail(R + f"TRUNCATE {T};", 'permission denied')
+        fail(R + associate_sql(91), 'permission denied')
+        fail(R + "UPDATE public.asaas_order_payer_associations SET authorized_by=authorized_by;", 'permission denied')
+        fail(R + "DELETE FROM public.asaas_order_payer_associations;", 'permission denied')
+        fail(R + "TRUNCATE public.asaas_order_payer_associations;", 'permission denied')
+        # Nothing else changed: attributes, other tables and the schema's default privileges.
+        check(val(f"SELECT rolcanlogin::text||rolbypassrls::text||rolsuper::text FROM pg_roles WHERE rolname='{role}';") == 'truetruefalse')
+        check(val(f"SELECT has_table_privilege('{role}','public.store_asaas_customers','INSERT')::text;") == 'true')
+        check(val(f"SELECT has_table_privilege('{role}','public.orders','INSERT')::text;") == 'true')
+    base.sql("CREATE TABLE public.phase61_default_probe(id int);")
+    for role in MAINT:
+        check(val(f"SELECT has_table_privilege('{role}','public.phase61_default_probe','INSERT')::text;") == 'true')
+    base.sql("DROP TABLE public.phase61_default_probe;")
+    for table in TABLES:   # ownership unchanged, owner keeps what the reservation function needs
+        check(val(f"SELECT (relowner=(SELECT proowner FROM pg_proc WHERE proname='reserve_asaas_charge'))::text FROM pg_class WHERE oid='{table}'::regclass;") == 'true')
+    # 26. The reservation function keeps working, and service_role stays read only.
+    base.sql(f"INSERT INTO {T_ORD}(id,store_owner_id,total_amount) VALUES('{order(91)}','{STORE}','45.00');" + associate_sql(91))
+    r = json.loads(val('SET ROLE service_role; ' + reserve_sql(order(91))))
+    check(r['state'] == 'reserved')
+    check(json.loads(val('SET ROLE service_role; ' + reserve_sql(order(91))))['state'] == 'reservation_exists')
+    check(val(f"SELECT count(*)||'|'||min(value) FROM {T} WHERE order_id='{order(91)}';") == '1|45.00')
+    for p in WRITES:
+        check(val(f"SELECT has_table_privilege('service_role','public.store_charges','{p}')::text;") == 'false')
+    fail(f"UPDATE {T} SET value=value+1 WHERE id='{r['chargeId']}';", 'ASAAS_CHARGE')            # owner still bound by the guard
+    fail(f"DELETE FROM {T} WHERE id='{r['chargeId']}';", 'ASAAS_')
+    # 27. The migration's final assertion, executed for real: passes now, refuses each wrong state (rolled back).
+    A = final_assertion()
+    base.sql(A)
+    check(True)
+    for role in MAINT:
+        for table in TABLES:
+            for p in WRITES:
+                fail(f"GRANT {p} ON {table} TO {role}; " + A, 'ASAAS_PHASE61_DIRECT_WRITE_STILL_GRANTED')
+                check(val(f"SELECT has_table_privilege('{role}','{table}','{p}')::text;") == 'false')
+            fail(f"REVOKE SELECT ON {table} FROM {role}; " + A, 'ASAAS_PHASE61_MAINTENANCE_READ_MISSING')
+            check(val(f"SELECT has_table_privilege('{role}','{table}','SELECT')::text;") == 'true')
+    # Inherited through a membership, and any other role.
+    fail(f"CREATE ROLE phase61_parent; GRANT INSERT ON {T} TO phase61_parent; GRANT phase61_parent TO sandbox_exec; " + A,
+         'ASAAS_PHASE61_DIRECT_WRITE_STILL_GRANTED')
+    fail("CREATE ROLE phase61_writer IN ROLE pg_write_all_data; " + A, 'ASAAS_PHASE61_DIRECT_WRITE_STILL_GRANTED')
+    fail("GRANT DELETE ON public.asaas_order_payer_associations TO authenticated; " + A, 'ASAAS_PHASE61_DIRECT_WRITE_STILL_GRANTED')
+    fail(f"GRANT UPDATE ON {T} TO service_role; " + A, 'ASAAS_PHASE61_DIRECT_WRITE_STILL_GRANTED')
+    check(val("SELECT count(*) FROM pg_roles WHERE rolname LIKE 'phase61_%';") == '0')
+    print(f'MAINTENANCE ROLE CHECKS: {CHECKS - before}')
 
 
 TOTAL_ORDERS = 0
