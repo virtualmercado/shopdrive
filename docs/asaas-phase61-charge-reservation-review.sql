@@ -422,6 +422,23 @@ BEGIN
   END LOOP;
 END $$;
 
+-- Execution. The schema's default privileges give EXECUTE on every new function to service_role and to the
+-- internal maintenance role sandbox_exec_nkoogfznnqlnragbauez. The two RPCs stay callable by service_role only
+-- (besides their owner and superusers); the three trigger functions are internal and need no caller at all
+-- (a trigger fires whatever EXECUTE privilege the session holds). Only these five functions are touched.
+REVOKE EXECUTE ON FUNCTION public._guard_asaas_order_payer_association(),
+  public._block_asaas_financial_truncate(), public._guard_store_charge_integrity() FROM service_role;
+DO $$
+DECLARE v_role text;
+BEGIN
+  FOR v_role IN SELECT rolname FROM pg_roles
+      WHERE rolname IN ('sandbox_exec', 'sandbox_exec_nkoogfznnqlnragbauez') LOOP
+    EXECUTE format('REVOKE EXECUTE ON FUNCTION public.reserve_asaas_charge(uuid,uuid,text,uuid,uuid,uuid,date), '
+      'public.get_asaas_charge_reservation(uuid,uuid,text,uuid,uuid), public._guard_asaas_order_payer_association(), '
+      'public._block_asaas_financial_truncate(), public._guard_store_charge_integrity() FROM %I', v_role);
+  END LOOP;
+END $$;
+
 -- 10. Fail closed: the migration is refused unless the privileges are exactly the intended ones.
 DO $$
 DECLARE v_owner oid; v_priv text; v_role text; v_table text;
@@ -471,5 +488,61 @@ BEGIN
         RAISE EXCEPTION 'ASAAS_PHASE61_MAINTENANCE_READ_MISSING' USING ERRCODE = '42501';
       END IF;
     END LOOP;
+  END LOOP;
+END $$;
+
+-- 10b. Joint check of every privilege (direct, inherited or received by default) on the two tables and the
+-- five functions created or modified by this phase. Any undue operational privilege refuses the migration.
+DO $$
+DECLARE v_table regclass; v_fn oid; v_owner oid;
+  v_readers name[] := ARRAY['service_role', 'sandbox_exec', 'sandbox_exec_nkoogfznnqlnragbauez'];
+  v_rpcs oid[] := ARRAY['public.reserve_asaas_charge(uuid,uuid,text,uuid,uuid,uuid,date)'::regprocedure::oid,
+                        'public.get_asaas_charge_reservation(uuid,uuid,text,uuid,uuid)'::regprocedure::oid];
+  v_internal oid[] := ARRAY['public._guard_asaas_order_payer_association()'::regprocedure::oid,
+                            'public._block_asaas_financial_truncate()'::regprocedure::oid,
+                            'public._guard_store_charge_integrity()'::regprocedure::oid];
+BEGIN
+  FOREACH v_table IN ARRAY ARRAY['public.store_charges'::regclass, 'public.asaas_order_payer_associations'::regclass] LOOP
+    SELECT relowner INTO v_owner FROM pg_class WHERE oid = v_table;
+    -- Direct grants: the owner, plus SELECT alone for service_role and the two maintenance roles. Nothing for
+    -- PUBLIC, anon, authenticated or any other role, and no column-level grant.
+    IF (SELECT relacl IS NULL FROM pg_class WHERE oid = v_table)
+       OR EXISTS (SELECT 1 FROM pg_class c, aclexplode(c.relacl) a
+                  WHERE c.oid = v_table AND a.grantee <> v_owner
+                    AND NOT (a.privilege_type = 'SELECT' AND NOT a.is_grantable
+                             AND a.grantee IN (SELECT oid FROM pg_roles WHERE rolname = ANY (v_readers))))
+       OR EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = v_table AND attacl IS NOT NULL) THEN
+      RAISE EXCEPTION 'ASAAS_PHASE61_UNEXPECTED_TABLE_PRIVILEGE' USING ERRCODE = '42501';
+    END IF;
+    -- Effective privileges of every role (through any membership). Reading is limited to the three roles above
+    -- and to holders of the platform's global read-only role, which this migration does not manage.
+    IF EXISTS (SELECT 1 FROM pg_roles r
+               WHERE NOT r.rolsuper AND r.rolname !~ '^pg_' AND r.oid <> v_owner
+                 AND (has_table_privilege(r.oid, v_table, 'REFERENCES') OR has_table_privilege(r.oid, v_table, 'TRIGGER')
+                      OR (has_table_privilege(r.oid, v_table, 'SELECT') AND r.rolname <> ALL (v_readers)
+                          AND NOT pg_has_role(r.oid, 'pg_read_all_data', 'USAGE')))) THEN
+      RAISE EXCEPTION 'ASAAS_PHASE61_UNEXPECTED_TABLE_PRIVILEGE' USING ERRCODE = '42501';
+    END IF;
+    IF NOT has_table_privilege('service_role', v_table, 'SELECT') THEN
+      RAISE EXCEPTION 'ASAAS_PHASE61_SERVICE_ACCESS_MISSING' USING ERRCODE = '42501';
+    END IF;
+  END LOOP;
+
+  FOREACH v_fn IN ARRAY v_rpcs || v_internal LOOP
+    SELECT proowner INTO v_owner FROM pg_proc WHERE oid = v_fn;
+    -- Direct grants: the owner, plus service_role on the two RPCs only. Effective: no other role, by any path.
+    IF (SELECT proacl IS NULL FROM pg_proc WHERE oid = v_fn)
+       OR EXISTS (SELECT 1 FROM pg_proc p, aclexplode(p.proacl) a
+                  WHERE p.oid = v_fn AND a.grantee <> v_owner
+                    AND NOT (v_fn = ANY (v_rpcs) AND NOT a.is_grantable AND a.grantee = 'service_role'::regrole))
+       OR EXISTS (SELECT 1 FROM pg_roles r
+                  WHERE NOT r.rolsuper AND r.rolname !~ '^pg_' AND r.oid <> v_owner
+                    AND has_function_privilege(r.oid, v_fn, 'EXECUTE')
+                    AND NOT (v_fn = ANY (v_rpcs) AND r.rolname = 'service_role')) THEN
+      RAISE EXCEPTION 'ASAAS_PHASE61_UNEXPECTED_FUNCTION_PRIVILEGE' USING ERRCODE = '42501';
+    END IF;
+    IF v_fn = ANY (v_rpcs) AND NOT has_function_privilege('service_role', v_fn, 'EXECUTE') THEN
+      RAISE EXCEPTION 'ASAAS_PHASE61_SERVICE_ACCESS_MISSING' USING ERRCODE = '42501';
+    END IF;
   END LOOP;
 END $$;
