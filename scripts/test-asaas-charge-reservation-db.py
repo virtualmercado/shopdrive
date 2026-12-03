@@ -22,7 +22,11 @@ base.PORT = '55456'
 DB = 'asaas_charge_test'
 base.DSN = f'postgresql://nobody@127.0.0.1:{base.PORT}/{DB}?sslmode=disable'
 base.ADMIN = f'postgresql://nobody@127.0.0.1:{base.PORT}/postgres?sslmode=disable'
-PROPOSAL = Path(os.environ.get('ASAAS_PHASE61_SQL', ROOT / 'docs/asaas-phase61-charge-reservation-review.sql'))
+PROPOSAL = Path(os.environ.get('ASAAS_PHASE61_SQL', ROOT / 'docs/asaas-phase61-charge-reservation-final.sql'))
+# Optional faithful replica: a non-superuser owner named as on the hosted database (used by the guard suite).
+OWNER = os.environ.get('ASAAS_PHASE61_OWNER')
+GUARD_W, GUARD_X = 'ASAAS_FINANCIAL_DIRECT_WRITE_BLOCKED', 'ASAAS_FINANCIAL_EXECUTOR_NOT_AUTHORIZED'
+PROJECT_MAINT = 'sandbox_exec_nkoogfznnqlnragbauez'   # the one that receives EXECUTE by default
 STORE = '323c7e89-7d28-492f-b3bc-be9f7f014bf0'
 OTHER = '22222222-2222-4222-8222-222222222222'
 MASTER = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
@@ -78,6 +82,24 @@ def setup():
     base.start_cluster()
     subprocess.run(['dropdb', '--if-exists', '--maintenance-db=' + base.ADMIN, DB], env=base.ENV, check=True, capture_output=True)
     subprocess.run(['createdb', '--maintenance-db=' + base.ADMIN, DB], env=base.ENV, check=True, capture_output=True)
+    if OWNER:
+        # Roles exactly as read from the hosted database; "nobody" plays the platform superuser.
+        admin = lambda q: subprocess.run(['psql', base.ADMIN, '-X', '-q', '-v', 'ON_ERROR_STOP=1', '-c', q], env=base.ENV, check=True, capture_output=True, text=True)
+        admin(f"""DO $$ BEGIN
+          IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='{OWNER}') THEN
+            CREATE ROLE {OWNER} LOGIN CREATEROLE CREATEDB REPLICATION BYPASSRLS;
+            CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role BYPASSRLS;
+            CREATE ROLE sandbox_exec LOGIN BYPASSRLS; CREATE ROLE sandbox_exec_nkoogfznnqlnragbauez LOGIN BYPASSRLS;
+            CREATE ROLE authenticator LOGIN NOINHERIT; GRANT anon, authenticated, service_role TO authenticator;
+            CREATE ROLE dashboard_user;
+            CREATE ROLE supabase_read_only_user LOGIN BYPASSRLS IN ROLE pg_read_all_data;
+            CREATE ROLE supabase_etl_admin LOGIN BYPASSRLS IN ROLE pg_read_all_data;
+            CREATE ROLE supabase_storage_admin LOGIN NOINHERIT; GRANT authenticator TO supabase_storage_admin;
+            GRANT anon, authenticated, service_role, authenticator, sandbox_exec, sandbox_exec_nkoogfznnqlnragbauez,
+              pg_read_all_data, pg_monitor TO {OWNER};
+          END IF; END $$;""")
+        admin(f'ALTER DATABASE {DB} OWNER TO {OWNER};')
+        base.DSN = f'postgresql://{OWNER}@127.0.0.1:{base.PORT}/{DB}?sslmode=disable'
     base.sql("""
     DO $$ BEGIN
       IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='anon') THEN CREATE ROLE anon; END IF;
@@ -127,7 +149,9 @@ def setup():
         base.sql_file(ROOT / 'drizzle/migrations' / name)
     global SNAPSHOT
     SNAPSHOT = global_snapshot()
-    base.sql_file(PROPOSAL)
+    # One transaction, as the migration mechanism applies it.
+    applied = subprocess.run(['psql', base.DSN, '-X', '-q', '-1', '-v', 'ON_ERROR_STOP=1', '-f', str(PROPOSAL)], env=base.ENV, capture_output=True, text=True)
+    assert applied.returncode == 0, applied.stderr
     acct = "'synthetic-encrypted-fixture','active','APPROVED','APPROVED','APPROVED','APPROVED'"
     base.sql(f"""
     INSERT INTO public.profiles(id) VALUES('{STORE}'),('{OTHER}'),('{MASTER}');
@@ -581,7 +605,7 @@ def permissions_and_arrangement(T, T_ORD, raw_insert, start):
     check(val("SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='public' AND p.prosrc ~* '(insert\\s+into|update|delete\\s+from)\\s+(public\\.)?asaas_order_payer_associations';") == '0')
     # 22. The legitimate path: service_role reserves and reads only through the functions.
     sig = 'public.reserve_asaas_charge(uuid,uuid,text,uuid,uuid,uuid,date)'
-    check(val(f"SELECT prosecdef::text||'|'||(proconfig @> ARRAY['search_path=public'])::text FROM pg_proc WHERE oid='{sig}'::regprocedure;") == 'true|true')
+    check(val(f"SELECT prosecdef::text||'|'||(proconfig @> ARRAY['search_path=pg_catalog, public, pg_temp'])::text FROM pg_proc WHERE oid='{sig}'::regprocedure;") == 'true|true')
     check(val(f"SELECT (p.proowner = c.relowner)::text FROM pg_proc p, pg_class c WHERE p.oid='{sig}'::regprocedure AND c.oid='{T}'::regclass;") == 'true')
     for table, p in ((T, 'SELECT'), (T, 'INSERT'), (T, 'UPDATE'), ('public.orders', 'UPDATE'), ('public.store_asaas_customers', 'UPDATE'), (A, 'SELECT')):
         check(val(f"SELECT has_table_privilege(proowner,'{table}','{p}')::text FROM pg_proc WHERE oid='{sig}'::regprocedure;") == 'true')
@@ -654,14 +678,14 @@ def maintenance_roles(T, T_ORD):
         for table in TABLES:
             check(val(f"SELECT has_table_privilege('{role}','{table}','SELECT')::text;") == 'true')
             check(int(val(f"SET ROLE {role}; SELECT count(*) FROM {table};")) >= 0)
-            for p in WRITES:
-                check(val(f"SELECT has_table_privilege('{role}','{table}','{p}')::text;") == 'false')
+            for p in WRITES:   # ADAPTED: the default INSERT stays as a formal grant; the write itself is refused below
+                check(val(f"SELECT has_table_privilege('{role}','{table}','{p}')::text;") == ('true' if p == 'INSERT' else 'false'))
         R = f'SET ROLE {role}; '
-        fail(R + f"INSERT INTO {T}(store_id) VALUES('{STORE}');", 'permission denied')
+        fail(R + f"INSERT INTO {T}(store_id) VALUES('{STORE}');", GUARD_W)             # ADAPTED: refused by the guard
         fail(R + f"UPDATE {T} SET value=value WHERE id='{c1}';", 'permission denied')
         fail(R + f"DELETE FROM {T} WHERE id='{c1}';", 'permission denied')
         fail(R + f"TRUNCATE {T};", 'permission denied')
-        fail(R + associate_sql(91), 'permission denied')
+        fail(R + associate_sql(91), GUARD_W)                                           # ADAPTED: refused by the guard
         fail(R + "UPDATE public.asaas_order_payer_associations SET authorized_by=authorized_by;", 'permission denied')
         fail(R + "DELETE FROM public.asaas_order_payer_associations;", 'permission denied')
         fail(R + "TRUNCATE public.asaas_order_payer_associations;", 'permission denied')
@@ -692,6 +716,11 @@ def maintenance_roles(T, T_ORD):
     for role in MAINT:
         for table in TABLES:
             for p in WRITES:
+                if p == 'INSERT':   # ADAPTED: already held by default and accepted as formal only; still refused in effect
+                    base.sql(f"BEGIN; GRANT {p} ON {table} TO {role}; " + A + " ROLLBACK;")
+                    fail(f"SET ROLE {role}; INSERT INTO {table} DEFAULT VALUES;", GUARD_W)
+                    check(val(f"SELECT has_table_privilege('{role}','{table}','{p}')::text;") == 'true')
+                    continue
                 fail(f"GRANT {p} ON {table} TO {role}; " + A, 'ASAAS_PHASE61_DIRECT_WRITE_STILL_GRANTED')
                 check(val(f"SELECT has_table_privilege('{role}','{table}','{p}')::text;") == 'false')
             fail(f"REVOKE SELECT ON {table} FROM {role}; " + A, 'ASAAS_PHASE61_MAINTENANCE_READ_MISSING')
@@ -710,6 +739,7 @@ FN_RPC = ('public.reserve_asaas_charge(uuid,uuid,text,uuid,uuid,uuid,date)',
           'public.get_asaas_charge_reservation(uuid,uuid,text,uuid,uuid)')
 FN_INTERNAL = ('public._guard_asaas_order_payer_association()', 'public._block_asaas_financial_truncate()',
                'public._guard_store_charge_integrity()')
+FN_GUARD = ('public._guard_asaas_financial_writer()', 'public._assert_asaas_financial_executor()')
 PLATFORM_READERS = ('supabase_read_only_user', 'supabase_etl_admin')
 NO_ACCESS = ('anon', 'authenticated', 'authenticator', 'dashboard_user')
 SNAPSHOT = None
@@ -747,23 +777,24 @@ def execution_privileges(T, T_ORD, raw_insert):
     check(global_snapshot() == SNAPSHOT)
     # 29. Direct grants are exactly the intended matrix.
     for table in TABLES:
-        check(grantees('pg_class', 'relacl', table, 'regclass') == 'owner,sandbox_exec:SELECT,sandbox_exec_nkoogfznnqlnragbauez:SELECT,service_role:SELECT')
+        # ADAPTED: the default INSERT of the two maintenance roles stays listed.
+        check(grantees('pg_class', 'relacl', table, 'regclass') == 'owner,sandbox_exec:INSERT,sandbox_exec:SELECT,sandbox_exec_nkoogfznnqlnragbauez:INSERT,sandbox_exec_nkoogfznnqlnragbauez:SELECT,service_role:SELECT')
         check(val(f"SELECT count(*) FROM pg_attribute WHERE attrelid='{table}'::regclass AND attacl IS NOT NULL;") == '0')
-    for fn in FN_RPC:
-        check(grantees('pg_proc', 'proacl', fn, 'regprocedure') == 'owner,service_role:EXECUTE')
-    for fn in FN_INTERNAL:
-        check(grantees('pg_proc', 'proacl', fn, 'regprocedure') == 'owner')
+    for fn in FN_RPC:       # ADAPTED: the default EXECUTE of the project maintenance role stays listed
+        check(grantees('pg_proc', 'proacl', fn, 'regprocedure') == f'owner,{PROJECT_MAINT}:EXECUTE,service_role:EXECUTE')
+    for fn in FN_INTERNAL + FN_GUARD:
+        check(grantees('pg_proc', 'proacl', fn, 'regprocedure') == f'owner,{PROJECT_MAINT}:EXECUTE')
     # 30. Effective privileges (direct, inherited or by default) of every role.
     fpriv = lambda role, fn: val(f"SELECT has_function_privilege('{role}','{fn}','EXECUTE')::text;")
     tpriv = lambda role, table, p: val(f"SELECT has_table_privilege('{role}','{table}','{p}')::text;")
     for role in NO_ACCESS + PLATFORM_READERS + MAINT + ('public',):
-        for fn in FN_RPC + FN_INTERNAL:
-            check(fpriv(role, fn) == 'false')
+        for fn in FN_RPC + FN_INTERNAL + FN_GUARD:   # ADAPTED: formal EXECUTE only for the project maintenance role
+            check(fpriv(role, fn) == ('true' if role == PROJECT_MAINT else 'false'))
     for fn in FN_RPC:
         check(fpriv('service_role', fn) == 'true')
-    for fn in FN_INTERNAL:
+    for fn in FN_INTERNAL + FN_GUARD:
         check(fpriv('service_role', fn) == 'false')
-    for fn in FN_RPC + FN_INTERNAL:   # the owner keeps its administrative privilege
+    for fn in FN_RPC + FN_INTERNAL + FN_GUARD:   # the owner keeps its administrative privilege
         check(val(f"SELECT has_function_privilege(proowner,oid,'EXECUTE')::text FROM pg_proc WHERE oid='{fn}'::regprocedure;") == 'true')
     for table in TABLES:
         for role in NO_ACCESS:
@@ -771,23 +802,27 @@ def execution_privileges(T, T_ORD, raw_insert):
                 check(tpriv(role, table, p) == 'false')
         for role in PLATFORM_READERS + MAINT + ('service_role',):
             check(tpriv(role, table, 'SELECT') == 'true')
-            for p in WRITES + ('REFERENCES', 'TRIGGER'):
-                check(tpriv(role, table, p) == 'false')
+            for p in WRITES + ('REFERENCES', 'TRIGGER'):   # ADAPTED: formal INSERT of the maintenance roles
+                check(tpriv(role, table, p) == ('true' if p == 'INSERT' and role in MAINT else 'false'))
     # 31. Real unauthorized calls: refused before the function body runs, nothing written.
     snap = data()
+    # ADAPTED for the project maintenance role only: it formally holds EXECUTE, so the refusal comes from the
+    # executor check (RPCs) or from PostgreSQL itself (a trigger function cannot be called directly).
+    held = lambda role: role == PROJECT_MAINT
     for role in NO_ACCESS + PLATFORM_READERS + MAINT:
         R = f'SET ROLE {role}; '
-        fail(R + reserve_sql(order(92)), 'permission denied for function reserve_asaas_charge')
-        fail(R + get_sql(1), 'permission denied for function get_asaas_charge_reservation')
-        fail(R + 'SELECT public._guard_store_charge_integrity();', 'permission denied for function _guard_store_charge_integrity')
-        fail(R + 'SELECT public._guard_asaas_order_payer_association();', 'permission denied for function')
-        fail(R + 'SELECT public._block_asaas_financial_truncate();', 'permission denied for function')
+        fail(R + reserve_sql(order(92)), GUARD_X if held(role) else 'permission denied for function reserve_asaas_charge')
+        fail(R + get_sql(1), GUARD_X if held(role) else 'permission denied for function get_asaas_charge_reservation')
+        direct = 'trigger functions can only be called as triggers' if held(role) else 'permission denied for function'
+        fail(R + 'SELECT public._guard_store_charge_integrity();', direct)
+        fail(R + 'SELECT public._guard_asaas_order_payer_association();', direct)
+        fail(R + 'SELECT public._block_asaas_financial_truncate();', direct)
     for role in MAINT:   # real sessions of the maintenance roles
-        for q, err in ((reserve_sql(order(92)), 'permission denied for function reserve_asaas_charge'),
-                       (get_sql(1), 'permission denied for function get_asaas_charge_reservation'),
-                       (reserve_sql(order(1), actor=OTHER), 'permission denied for function reserve_asaas_charge'),
-                       (f"INSERT INTO {T}(store_id) VALUES('{STORE}');", 'permission denied for table store_charges'),
-                       (associate_sql(92), 'permission denied for table asaas_order_payer_associations')):
+        for q, err in ((reserve_sql(order(92)), GUARD_X if held(role) else 'permission denied for function reserve_asaas_charge'),
+                       (get_sql(1), GUARD_X if held(role) else 'permission denied for function get_asaas_charge_reservation'),
+                       (reserve_sql(order(1), actor=OTHER), GUARD_X if held(role) else 'permission denied for function reserve_asaas_charge'),
+                       (f"INSERT INTO {T}(store_id) VALUES('{STORE}');", GUARD_W),
+                       (associate_sql(92), GUARD_W)):
             p = as_role(role, q)
             check(p.returncode != 0 and err in p.stderr)
         for table in TABLES:
@@ -835,9 +870,13 @@ def execution_privileges(T, T_ORD, raw_insert):
     check(True)
     FE, TE = 'ASAAS_PHASE61_UNEXPECTED_FUNCTION_PRIVILEGE', 'ASAAS_PHASE61_UNEXPECTED_TABLE_PRIVILEGE'
     for fn in FN_RPC + FN_INTERNAL:
-        for grantee in MAINT + ('anon', 'authenticated', 'PUBLIC', 'dashboard_user'):
+        for grantee in MAINT:   # ADAPTED: accepted as formal only (the platform's default), still refused in effect
+            base.sql(f"BEGIN; GRANT EXECUTE ON FUNCTION {fn} TO {grantee}; " + A + " ROLLBACK;")
+            check(True)
+        for grantee in ('anon', 'authenticated', 'PUBLIC', 'dashboard_user'):
             fail(f"GRANT EXECUTE ON FUNCTION {fn} TO {grantee}; " + A, FE)
-        fail(f"CREATE ROLE phase61_fn_parent; GRANT EXECUTE ON FUNCTION {fn} TO phase61_fn_parent; GRANT phase61_fn_parent TO sandbox_exec; " + A, FE)
+        fail(f"CREATE ROLE phase61_fn_parent; GRANT EXECUTE ON FUNCTION {fn} TO phase61_fn_parent; GRANT phase61_fn_parent TO sandbox_exec; " + A,
+             'ASAAS_PHASE61_UNEXPECTED_MAINTENANCE_CAPABILITY')   # ADAPTED: refused earlier, by the membership check
     for fn in FN_INTERNAL:
         fail(f"GRANT EXECUTE ON FUNCTION {fn} TO service_role; " + A, FE)
     for fn in FN_RPC:
@@ -858,7 +897,7 @@ def execution_privileges(T, T_ORD, raw_insert):
     check(val("SELECT count(*) FROM pg_roles WHERE rolname LIKE 'phase61_%';") == '0')
     check(global_snapshot() == SNAPSHOT)
     for fn in FN_RPC:
-        check(grantees('pg_proc', 'proacl', fn, 'regprocedure') == 'owner,service_role:EXECUTE')
+        check(grantees('pg_proc', 'proacl', fn, 'regprocedure') == f'owner,{PROJECT_MAINT}:EXECUTE,service_role:EXECUTE')
     base.sql(A)
     check(True)
     print(f'EXECUTION PRIVILEGE CHECKS: {CHECKS - before}')
