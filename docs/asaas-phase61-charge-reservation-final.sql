@@ -694,9 +694,6 @@ BEGIN
 
   FOREACH v_role IN ARRAY ARRAY['sandbox_exec', 'sandbox_exec_nkoogfznnqlnragbauez']::name[] LOOP
     CONTINUE WHEN NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = v_role);
-    IF NOT pg_has_role(v_me, v_role, 'SET') THEN
-      RAISE EXCEPTION 'ASAAS_PHASE61_MAINTENANCE_CHECK_IMPOSSIBLE' USING ERRCODE = '55000', DETAIL = v_role;
-    END IF;
     v_formal := ARRAY[
       has_table_privilege(v_role, 'public.store_charges', 'INSERT'), has_table_privilege(v_role, 'public.store_charges', 'UPDATE'),
       has_table_privilege(v_role, 'public.store_charges', 'DELETE'), has_table_privilege(v_role, 'public.store_charges', 'TRUNCATE'),
@@ -706,7 +703,11 @@ BEGIN
       has_table_privilege(v_role, 'public.asaas_order_payer_associations', 'TRUNCATE'),
       has_function_privilege(v_role, 'public.reserve_asaas_charge(uuid,uuid,text,uuid,uuid,uuid,date)', 'EXECUTE'),
       has_function_privilege(v_role, 'public.get_asaas_charge_reservation(uuid,uuid,text,uuid,uuid)', 'EXECUTE')];
-    PERFORM set_config('role', v_role, true);
+    BEGIN
+      PERFORM set_config('role', v_role, true);
+    EXCEPTION WHEN OTHERS THEN
+      RAISE EXCEPTION 'ASAAS_PHASE61_MAINTENANCE_CHECK_IMPOSSIBLE' USING ERRCODE = '55000', DETAIL = v_role;
+    END;
     IF current_user <> v_role THEN
       RAISE EXCEPTION 'ASAAS_PHASE61_MAINTENANCE_CHECK_IMPOSSIBLE' USING ERRCODE = '55000', DETAIL = v_role;
     END IF;

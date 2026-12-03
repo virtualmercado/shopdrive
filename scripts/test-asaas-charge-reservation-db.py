@@ -95,8 +95,9 @@ def setup():
             CREATE ROLE supabase_read_only_user LOGIN BYPASSRLS IN ROLE pg_read_all_data;
             CREATE ROLE supabase_etl_admin LOGIN BYPASSRLS IN ROLE pg_read_all_data;
             CREATE ROLE supabase_storage_admin LOGIN NOINHERIT; GRANT authenticator TO supabase_storage_admin;
-            GRANT anon, authenticated, service_role, authenticator, sandbox_exec, sandbox_exec_nkoogfznnqlnragbauez,
-              pg_read_all_data, pg_monitor TO {OWNER};
+            GRANT anon, authenticated, service_role, authenticator, pg_read_all_data, pg_monitor TO {OWNER} WITH ADMIN TRUE;
+            -- As on the hosted database: the owner administers the maintenance roles but can neither inherit nor assume them.
+            GRANT sandbox_exec, sandbox_exec_nkoogfznnqlnragbauez TO {OWNER} WITH ADMIN TRUE, INHERIT FALSE, SET FALSE;
           END IF; END $$;""")
         admin(f'ALTER DATABASE {DB} OWNER TO {OWNER};')
         base.DSN = f'postgresql://{OWNER}@127.0.0.1:{base.PORT}/{DB}?sslmode=disable'
@@ -149,9 +150,20 @@ def setup():
         base.sql_file(ROOT / 'drizzle/migrations' / name)
     global SNAPSHOT
     SNAPSHOT = global_snapshot()
+    if OWNER:
+        # Faithful attempt first: the owner cannot assume the maintenance roles, so Control C cannot run.
+        global FAITHFUL
+        t = subprocess.run(['psql', base.DSN, '-X', '-q', '-1', '-v', 'ON_ERROR_STOP=1', '-f', str(PROPOSAL)], env=base.ENV, capture_output=True, text=True)
+        FAITHFUL = (t.returncode, t.stderr, val("SELECT (to_regclass('public.asaas_order_payer_associations') IS NULL AND NOT EXISTS(SELECT 1 FROM pg_proc WHERE proname IN "
+            "('reserve_asaas_charge','_guard_asaas_financial_writer')) AND NOT EXISTS(SELECT 1 FROM information_schema.columns WHERE table_name='store_charges' AND column_name='reservation_state')"
+            " AND NOT EXISTS(SELECT 1 FROM pg_trigger WHERE tgname LIKE 'a00_%') AND EXISTS(SELECT 1 FROM pg_indexes WHERE indexname='idx_store_charges_one_active_per_order'))::text;"))
+        # Test-only: let the owner assume the roles for the application, then restore the faithful membership.
+        admin('GRANT sandbox_exec, sandbox_exec_nkoogfznnqlnragbauez TO ' + OWNER + ' WITH SET TRUE;')
     # One transaction, as the migration mechanism applies it.
     applied = subprocess.run(['psql', base.DSN, '-X', '-q', '-1', '-v', 'ON_ERROR_STOP=1', '-f', str(PROPOSAL)], env=base.ENV, capture_output=True, text=True)
     assert applied.returncode == 0, applied.stderr
+    if OWNER:
+        admin('GRANT sandbox_exec, sandbox_exec_nkoogfznnqlnragbauez TO ' + OWNER + ' WITH SET FALSE;')
     acct = "'synthetic-encrypted-fixture','active','APPROVED','APPROVED','APPROVED','APPROVED'"
     base.sql(f"""
     INSERT INTO public.profiles(id) VALUES('{STORE}'),('{OTHER}'),('{MASTER}');
@@ -904,6 +916,7 @@ def execution_privileges(T, T_ORD, raw_insert):
 
 
 TOTAL_ORDERS = 0
+FAITHFUL = None
 
 
 if __name__ == '__main__':

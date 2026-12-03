@@ -8,6 +8,7 @@ import importlib.util
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -75,7 +76,8 @@ def section(marker):
 
 
 def main():
-    m.setup()   # applies the definitive SQL in ONE transaction as the non-superuser owner
+    shutil.rmtree(base.DATA, ignore_errors=True)   # roles are cluster-wide: always start from a clean cluster
+    m.setup()   # faithful attempt, then one-transaction application by the non-superuser owner (see setup)
     PG = 'postgres'
     order, reserve_sql, associate_sql = m.order, m.reserve_sql, m.associate_sql
     get_sql = lambda n: f"SELECT public.get_asaas_charge_reservation('{m.MASTER}','{m.STORE}','sandbox','{m.ACCOUNT}','{order(n)}');"
@@ -87,6 +89,13 @@ def main():
               " set_config('request.headers','{\"x-role\":\"service_role\"}',false); ")
 
     # --- A. Compatibility with the migration mechanism and faithful application. ---
+    rc, err, untouched = m.FAITHFUL
+    record(rc != 0 and 'ASAAS_PHASE61_MAINTENANCE_CHECK_IMPOSSIBLE' in err,
+           'A0 faithful membership (owner cannot assume the maintenance roles): the application is refused by Control C', err.strip().splitlines()[0] if err.strip() else '')
+    record(untouched == 'true', 'A0 that refusal rolled everything back: no table, column, function, trigger or index change')
+    ok('A0 membership restored to the faithful one after the test-only application: owner administers, cannot inherit or assume', 'nobody',
+       f"SELECT string_agg(admin_option::text||inherit_option||set_option||pg_has_role('postgres', roleid, 'SET'), ',') FROM pg_auth_members WHERE member='postgres'::regrole AND roleid IN ('{SX}'::regrole,'{SX2}'::regrole)",
+       'truefalsefalsefalse,truefalsefalsefalse')
     record(not touches_maintenance_roles(SQL.read_text()), 'A1 definitive SQL: no GRANT/REVOKE/ALTER/DROP reaches the maintenance roles')
     record(touches_maintenance_roles(APPROVED.read_text()), 'A2 the same scan does flag the previously approved SQL (the scan is not blind)')
     ok('A3 applied in one transaction by a non-superuser owner; tables and the seven functions share that owner', 'nobody',
@@ -138,11 +147,11 @@ def main():
         for i, (t, verb, q) in enumerate(((T, 'UPDATE', f'UPDATE {T} SET value = value'), (T, 'DELETE', f'DELETE FROM {T}'), (T, 'TRUNCATE', f'TRUNCATE {T} CASCADE'),
                                           (A_T, 'UPDATE', f'UPDATE {A_T} SET authorized_by = authorized_by'), (A_T, 'DELETE', f'DELETE FROM {A_T}'), (A_T, 'TRUNCATE', f'TRUNCATE {A_T}'))):
             denied(f'C{16 + i} {r}: {verb} on {t.split(".")[1]}', r, q, 'permission denied for table')
-    # Each level of the guard alone, with the role assumed by the owner (origin = the maintenance role).
+    # Each level of the guard alone, with the role assumed by the platform superuser (origin = the maintenance role).
     for r in (SX, SX2):
-        denied(f'C22 {r}: row-level guard alone (statement-level one switched off inside a rolled-back transaction)', PG,
+        denied(f'C22 {r}: row-level guard alone (statement-level one switched off inside a rolled-back transaction)', 'nobody',
                f"BEGIN; ALTER TABLE {T} DISABLE TRIGGER a00_asaas_financial_writer_stmt; SET LOCAL ROLE {r}; {raw(1)}; ROLLBACK;", W)
-        denied(f'C23 {r}: statement-level guard alone (row-level one switched off inside a rolled-back transaction)', PG,
+        denied(f'C23 {r}: statement-level guard alone (row-level one switched off inside a rolled-back transaction)', 'nobody',
                f"BEGIN; ALTER TABLE {T} DISABLE TRIGGER a00_asaas_financial_writer_row; SET LOCAL ROLE {r}; {raw(1)}; ROLLBACK;", W)
     # Indirect paths through pre-existing SECURITY DEFINER functions of the owner (test stand-ins, dropped at the end).
     ok('C24 stand-ins for pre-existing owner functions created', PG, f"""
@@ -202,8 +211,8 @@ def main():
     denied('E15 owner: history deletion still blocked', PG, f"DELETE FROM {T}", 'ASAAS_CHARGE_HISTORY_IMMUTABLE')
     denied('E16 owner: TRUNCATE still blocked', PG, f"TRUNCATE {T} CASCADE", 'ASAAS_FINANCIAL_HISTORY_IMMUTABLE')
     denied('E17 owner: association still immutable', PG, f"UPDATE {A_T} SET authorized_by = authorized_by", 'ASAAS_ORDER_PAYER_ASSOCIATION_IMMUTABLE')
-    denied('E18 owner acting as a maintenance role is refused (the installed role is the origin): write', PG, f'SET ROLE {SX}; ' + raw(4), W)
-    denied('E19 owner acting as a maintenance role is refused: RPC', PG, f'SET ROLE {SX2}; ' + reserve_sql(order(4)), X)
+    denied('E18 superuser acting as a maintenance role is refused (the installed role is the origin): write', 'nobody', f'SET ROLE {SX}; ' + raw(4), W)
+    denied('E19 superuser acting as a maintenance role is refused: RPC', 'nobody', f'SET ROLE {SX2}; ' + reserve_sql(order(4)), X)
     # Referential action: a profile deleted through the API by a non-administrative origin still clears the link.
     ok('E20 charge for a registered customer reserved through the API path', 'authenticator',
        API('service_role', reserve_sql(order(5), payer=m.PAYER_PROFILE)), '"state": "reserved"')
@@ -220,23 +229,24 @@ def main():
     C = section('-- 11. Control C')
     ALL = section('-- 10. Fail closed')
     snap = state()
-    ok('F01 sections 10, 10b and 11 pass on the applied state, run by the owner', PG, ALL + " SELECT 'passed';", 'passed')
-    ok('F02 execution context restored after Control C (no role installed before)', PG, C + " SELECT current_user||'/'||current_setting('role');", 'postgres/none')
+    ok('F01 sections 10, 10b and 11 pass on the applied state, run by a session able to assume the roles', 'nobody', ALL + " SELECT 'passed';", 'passed')
+    denied('F01 run by the owner with the faithful membership: refused, the roles cannot be assumed', PG, ALL, 'ASAAS_PHASE61_MAINTENANCE_CHECK_IMPOSSIBLE')
+    ok('F01 sections 10 and 10b alone (formal checks) pass when run by the owner', PG, ALL[:ALL.index('-- 11. Control C')] + " SELECT 'passed';", 'passed')
+    ok('F02 execution context restored after Control C (no role installed before)', 'nobody', C + " SELECT current_user||'/'||current_setting('role');", 'nobody/none')
     ok('F03 execution context restored after Control C (a role installed before)', 'nobody', f"SET ROLE {PG}; " + C + " SELECT current_user||'/'||current_setting('role');", 'postgres/postgres')
     permissive = "CREATE OR REPLACE FUNCTION public.{}() RETURNS {} LANGUAGE plpgsql AS $f$ BEGIN RETURN {}; END $f$; "
     FC = 'ASAAS_PHASE61_MAINTENANCE_NOT_BLOCKED'
-    denied('F04 refused when the write guard no longer refuses', PG, 'BEGIN; ' + permissive.format('_guard_asaas_financial_writer', 'trigger', 'NEW') + C + ' ROLLBACK;', FC)
-    denied('F05 refused when the executor check no longer refuses', PG, 'BEGIN; ' + permissive.format('_assert_asaas_financial_executor', 'void', '') + C + ' ROLLBACK;', FC)
-    denied('F06 an unrelated error is not accepted as protection (guard replaced by a failing function)', PG,
+    denied('F04 refused when the write guard no longer refuses', 'nobody', 'BEGIN; ' + permissive.format('_guard_asaas_financial_writer', 'trigger', 'NEW') + C + ' ROLLBACK;', FC)
+    denied('F05 refused when the executor check no longer refuses', 'nobody', 'BEGIN; ' + permissive.format('_assert_asaas_financial_executor', 'void', '') + C + ' ROLLBACK;', FC)
+    denied('F06 an unrelated error is not accepted as protection (guard replaced by a failing function)', 'nobody',
            "BEGIN; CREATE OR REPLACE FUNCTION public._guard_asaas_financial_writer() RETURNS trigger LANGUAGE plpgsql AS $f$ BEGIN RAISE EXCEPTION 'SOMETHING_ELSE' USING ERRCODE = '42501'; END $f$; " + C + ' ROLLBACK;', FC)
     for trg in ('a00_asaas_financial_writer_row', 'a00_asaas_financial_writer_stmt'):
         for table in (T, A_T):
-            denied(f'F07 refused when {trg} is disabled on {table.split(".")[1]}', PG, f'BEGIN; ALTER TABLE {table} DISABLE TRIGGER {trg}; ' + C + ' ROLLBACK;', 'ASAAS_PHASE61_GUARD_NOT_FIRST')
-    denied('F08 refused when another trigger sorts before the guard', PG,
+            denied(f'F07 refused when {trg} is disabled on {table.split(".")[1]}', 'nobody', f'BEGIN; ALTER TABLE {table} DISABLE TRIGGER {trg}; ' + C + ' ROLLBACK;', 'ASAAS_PHASE61_GUARD_NOT_FIRST')
+    denied('F08 refused when another trigger sorts before the guard', 'nobody',
            f"BEGIN; CREATE TRIGGER a000_first BEFORE INSERT ON {T} FOR EACH ROW EXECUTE FUNCTION public.update_updated_at_column(); " + C + ' ROLLBACK;', 'ASAAS_PHASE61_GUARD_NOT_FIRST')
-    for role in (SX, SX2):
-        denied(f'F09 refused when {role} cannot be assumed by the migration session', 'nobody',
-               f'BEGIN; REVOKE {role} FROM {PG}; SET LOCAL ROLE {PG}; ' + C + ' ROLLBACK;', 'ASAAS_PHASE61_MAINTENANCE_CHECK_IMPOSSIBLE')
+    for role in ('supabase_read_only_user', 'supabase_etl_admin'):
+        denied(f'F09 Control C run by {role}, which cannot assume the roles: refused as impossible', role, C, 'ASAAS_PHASE61_MAINTENANCE_CHECK_IMPOSSIBLE')
     CAP = 'ASAAS_PHASE61_UNEXPECTED_MAINTENANCE_CAPABILITY'
     denied('F10 refused when a maintenance role becomes member of service_role', 'nobody', f'BEGIN; GRANT service_role TO {SX}; ' + ALL + ' ROLLBACK;', CAP)
     denied('F11 refused when a maintenance role may switch triggers off', 'nobody', f'BEGIN; GRANT SET ON PARAMETER session_replication_role TO {SX2}; ' + ALL + ' ROLLBACK;', CAP)
@@ -259,7 +269,7 @@ def main():
     ok('G1 stand-in functions and the test-only grant removed', PG,
        'DROP FUNCTION public.phase61_legacy_writes(int), public.phase61_legacy_nulls_profile(), public.phase61_legacy_calls_rpc(); REVOKE SELECT, DELETE ON public.customer_profiles FROM authenticated')
     record(m.global_snapshot() == m.SNAPSHOT, 'G2 default privileges, memberships, role attributes, ownership and schema grants identical to before the migration')
-    ok('G3 sections 10, 10b and 11 still pass at the end', PG, ALL + " SELECT 'passed';", 'passed')
+    ok('G3 sections 10, 10b and 11 still pass at the end', 'nobody', ALL + " SELECT 'passed';", 'passed')
 
 
 if __name__ == '__main__':
@@ -267,6 +277,7 @@ if __name__ == '__main__':
         main()
     finally:
         base.as_nobody('pg_ctl', '-D', str(base.DATA), '-m', 'fast', 'stop')
+        shutil.rmtree(base.DATA, ignore_errors=True)
         for good, name, detail in RESULTS:
             if not good or os.environ.get('VERBOSE'):
                 print(('PASS' if good else 'FAIL'), '|', name, '|', detail.replace('\n', ' ')[:160])
