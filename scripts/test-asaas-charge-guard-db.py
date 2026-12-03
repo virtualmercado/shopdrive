@@ -21,7 +21,7 @@ m = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(m)
 base = m.base
 base.DATA = Path('/tmp/asaas-charge-guard-db')
-base.PORT = '55462'
+base.PORT = os.environ.get('ASAAS_TEST_PORT', '55462')   # the default port is sometimes taken by another sandbox process
 m.DB = 'asaas_guard_test'
 base.DSN = f'postgresql://nobody@127.0.0.1:{base.PORT}/{m.DB}?sslmode=disable'
 base.ADMIN = f'postgresql://nobody@127.0.0.1:{base.PORT}/postgres?sslmode=disable'
@@ -90,10 +90,10 @@ def main():
 
     # --- A. Compatibility with the migration mechanism and faithful application. ---
     rc, err, untouched = m.FAITHFUL
-    record(rc != 0 and 'ASAAS_PHASE61_MAINTENANCE_CHECK_IMPOSSIBLE' in err,
-           'A0 faithful membership (owner cannot assume the maintenance roles): the application is refused by Control C', err.strip().splitlines()[0] if err.strip() else '')
-    record(untouched == 'true', 'A0 that refusal rolled everything back: no table, column, function, trigger or index change')
-    ok('A0 membership restored to the faithful one after the test-only application: owner administers, cannot inherit or assume', 'nobody',
+    record(rc == 0, 'A0 faithful membership (owner cannot assume the maintenance roles): the SQL with Control C1 applies in one transaction', err.strip().splitlines()[0] if err.strip() else '')
+    record(untouched == 'false' and not re.search(r"SET\s+(LOCAL\s+)?ROLE\s+\w|set_config\(\s*'role'", re.sub(r'--[^\n]*', '', SQL.read_text()), re.I),
+           'A0 it was applied by that single attempt, and the SQL installs no role at any point')
+    ok('A0 membership never touched: owner administers the maintenance roles, cannot inherit or assume them', 'nobody',
        f"SELECT string_agg(admin_option::text||inherit_option||set_option||pg_has_role('postgres', roleid, 'SET'), ',') FROM pg_auth_members WHERE member='postgres'::regrole AND roleid IN ('{SX}'::regrole,'{SX2}'::regrole)",
        'truefalsefalsefalse,truefalsefalsefalse')
     record(not touches_maintenance_roles(SQL.read_text()), 'A1 definitive SQL: no GRANT/REVOKE/ALTER/DROP reaches the maintenance roles')
@@ -226,27 +226,27 @@ def main():
        f"SELECT (customer_profile_id IS NULL)::text||'|'||reservation_state||'|'||value FROM {T} WHERE order_id='{order(5)}'", 'true|reserved|80.00')
 
     # --- F. Control C and the formal checks, executed for real (every refusal inside a rolled-back transaction). ---
-    C = section('-- 11. Control C')
+    C = section('-- 11. Control C1')
     ALL = section('-- 10. Fail closed')
     snap = state()
-    ok('F01 sections 10, 10b and 11 pass on the applied state, run by a session able to assume the roles', 'nobody', ALL + " SELECT 'passed';", 'passed')
-    denied('F01 run by the owner with the faithful membership: refused, the roles cannot be assumed', PG, ALL, 'ASAAS_PHASE61_MAINTENANCE_CHECK_IMPOSSIBLE')
-    ok('F01 sections 10 and 10b alone (formal checks) pass when run by the owner', PG, ALL[:ALL.index('-- 11. Control C')] + " SELECT 'passed';", 'passed')
-    ok('F02 execution context restored after Control C (no role installed before)', 'nobody', C + " SELECT current_user||'/'||current_setting('role');", 'nobody/none')
-    ok('F03 execution context restored after Control C (a role installed before)', 'nobody', f"SET ROLE {PG}; " + C + " SELECT current_user||'/'||current_setting('role');", 'postgres/postgres')
+    ok('F01 sections 10, 10b and 11 pass on the applied state, run by the platform superuser', 'nobody', ALL + " SELECT 'passed';", 'passed')
+    ok('F01 run by the owner with the faithful membership: they pass too, no role has to be assumed', PG, ALL + " SELECT 'passed';", 'passed')
+    ok('F01 sections 10 and 10b alone (formal checks) pass when run by the owner', PG, ALL[:ALL.index('-- 11. Control C1')] + " SELECT 'passed';", 'passed')
+    ok('F02 Control C1 leaves the execution context alone (no role installed before)', 'nobody', C + " SELECT current_user||'/'||current_setting('role');", 'nobody/none')
+    ok('F03 Control C1 leaves the execution context alone (a role installed before)', 'nobody', f"SET ROLE {PG}; " + C + " SELECT current_user||'/'||current_setting('role');", 'postgres/postgres')
     permissive = "CREATE OR REPLACE FUNCTION public.{}() RETURNS {} LANGUAGE plpgsql AS $f$ BEGIN RETURN {}; END $f$; "
-    FC = 'ASAAS_PHASE61_MAINTENANCE_NOT_BLOCKED'
+    FC = 'ASAAS_PHASE61_FUNCTION_NOT_SAFE'
     denied('F04 refused when the write guard no longer refuses', 'nobody', 'BEGIN; ' + permissive.format('_guard_asaas_financial_writer', 'trigger', 'NEW') + C + ' ROLLBACK;', FC)
     denied('F05 refused when the executor check no longer refuses', 'nobody', 'BEGIN; ' + permissive.format('_assert_asaas_financial_executor', 'void', '') + C + ' ROLLBACK;', FC)
     denied('F06 an unrelated error is not accepted as protection (guard replaced by a failing function)', 'nobody',
            "BEGIN; CREATE OR REPLACE FUNCTION public._guard_asaas_financial_writer() RETURNS trigger LANGUAGE plpgsql AS $f$ BEGIN RAISE EXCEPTION 'SOMETHING_ELSE' USING ERRCODE = '42501'; END $f$; " + C + ' ROLLBACK;', FC)
     for trg in ('a00_asaas_financial_writer_row', 'a00_asaas_financial_writer_stmt'):
         for table in (T, A_T):
-            denied(f'F07 refused when {trg} is disabled on {table.split(".")[1]}', 'nobody', f'BEGIN; ALTER TABLE {table} DISABLE TRIGGER {trg}; ' + C + ' ROLLBACK;', 'ASAAS_PHASE61_GUARD_NOT_FIRST')
+            denied(f'F07 refused when {trg} is disabled on {table.split(".")[1]}', 'nobody', f'BEGIN; ALTER TABLE {table} DISABLE TRIGGER {trg}; ' + C + ' ROLLBACK;', 'ASAAS_PHASE61_PROTECTION_TRIGGER_NOT_AS_EXPECTED')
     denied('F08 refused when another trigger sorts before the guard', 'nobody',
            f"BEGIN; CREATE TRIGGER a000_first BEFORE INSERT ON {T} FOR EACH ROW EXECUTE FUNCTION public.update_updated_at_column(); " + C + ' ROLLBACK;', 'ASAAS_PHASE61_GUARD_NOT_FIRST')
     for role in ('supabase_read_only_user', 'supabase_etl_admin'):
-        denied(f'F09 Control C run by {role}, which cannot assume the roles: refused as impossible', role, C, 'ASAAS_PHASE61_MAINTENANCE_CHECK_IMPOSSIBLE')
+        ok(f'F09 Control C1 run by {role}: reads the catalogs only, assumes and changes nothing', role, C + " SELECT 'passed';", 'passed')
     CAP = 'ASAAS_PHASE61_UNEXPECTED_MAINTENANCE_CAPABILITY'
     denied('F10 refused when a maintenance role becomes member of service_role', 'nobody', f'BEGIN; GRANT service_role TO {SX}; ' + ALL + ' ROLLBACK;', CAP)
     denied('F11 refused when a maintenance role may switch triggers off', 'nobody', f'BEGIN; GRANT SET ON PARAMETER session_replication_role TO {SX2}; ' + ALL + ' ROLLBACK;', CAP)

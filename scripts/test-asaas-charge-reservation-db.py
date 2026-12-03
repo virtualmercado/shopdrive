@@ -22,7 +22,9 @@ base.PORT = '55456'
 DB = 'asaas_charge_test'
 base.DSN = f'postgresql://nobody@127.0.0.1:{base.PORT}/{DB}?sslmode=disable'
 base.ADMIN = f'postgresql://nobody@127.0.0.1:{base.PORT}/postgres?sslmode=disable'
-PROPOSAL = Path(os.environ.get('ASAAS_PHASE61_SQL', ROOT / 'docs/asaas-phase61-charge-reservation-final.sql'))
+PROPOSAL = Path(os.environ.get('ASAAS_PHASE61_SQL', ROOT / 'docs/asaas-phase61-charge-reservation-c1.sql'))
+# Set by the Control C1 suite: build the replica and stop before applying, so tampered states can be tried first.
+APPLY = True
 # Optional faithful replica: a non-superuser owner named as on the hosted database (used by the guard suite).
 OWNER = os.environ.get('ASAAS_PHASE61_OWNER')
 GUARD_W, GUARD_X = 'ASAAS_FINANCIAL_DIRECT_WRITE_BLOCKED', 'ASAAS_FINANCIAL_EXECUTOR_NOT_AUTHORIZED'
@@ -150,20 +152,25 @@ def setup():
         base.sql_file(ROOT / 'drizzle/migrations' / name)
     global SNAPSHOT
     SNAPSHOT = global_snapshot()
+    if not APPLY:
+        return
     if OWNER:
-        # Faithful attempt first: the owner cannot assume the maintenance roles, so Control C cannot run.
+        # Faithful attempt first: the owner cannot assume the maintenance roles. The historical SQL (7fea80b6) is
+        # refused here by its Control C; the SQL with Control C1 applies without any role being assumed.
         global FAITHFUL
         t = subprocess.run(['psql', base.DSN, '-X', '-q', '-1', '-v', 'ON_ERROR_STOP=1', '-f', str(PROPOSAL)], env=base.ENV, capture_output=True, text=True)
         FAITHFUL = (t.returncode, t.stderr, val("SELECT (to_regclass('public.asaas_order_payer_associations') IS NULL AND NOT EXISTS(SELECT 1 FROM pg_proc WHERE proname IN "
             "('reserve_asaas_charge','_guard_asaas_financial_writer')) AND NOT EXISTS(SELECT 1 FROM information_schema.columns WHERE table_name='store_charges' AND column_name='reservation_state')"
             " AND NOT EXISTS(SELECT 1 FROM pg_trigger WHERE tgname LIKE 'a00_%') AND EXISTS(SELECT 1 FROM pg_indexes WHERE indexname='idx_store_charges_one_active_per_order'))::text;"))
-        # Test-only: let the owner assume the roles for the application, then restore the faithful membership.
-        admin('GRANT sandbox_exec, sandbox_exec_nkoogfznnqlnragbauez TO ' + OWNER + ' WITH SET TRUE;')
-    # One transaction, as the migration mechanism applies it.
-    applied = subprocess.run(['psql', base.DSN, '-X', '-q', '-1', '-v', 'ON_ERROR_STOP=1', '-f', str(PROPOSAL)], env=base.ENV, capture_output=True, text=True)
-    assert applied.returncode == 0, applied.stderr
-    if OWNER:
-        admin('GRANT sandbox_exec, sandbox_exec_nkoogfznnqlnragbauez TO ' + OWNER + ' WITH SET FALSE;')
+    if not (OWNER and FAITHFUL[0] == 0):
+        if OWNER:
+            # Historical SQL only, test-only: let the owner assume the roles for the application, then restore.
+            admin('GRANT sandbox_exec, sandbox_exec_nkoogfznnqlnragbauez TO ' + OWNER + ' WITH SET TRUE;')
+        # One transaction, as the migration mechanism applies it.
+        applied = subprocess.run(['psql', base.DSN, '-X', '-q', '-1', '-v', 'ON_ERROR_STOP=1', '-f', str(PROPOSAL)], env=base.ENV, capture_output=True, text=True)
+        assert applied.returncode == 0, applied.stderr
+        if OWNER:
+            admin('GRANT sandbox_exec, sandbox_exec_nkoogfznnqlnragbauez TO ' + OWNER + ' WITH SET FALSE;')
     acct = "'synthetic-encrypted-fixture','active','APPROVED','APPROVED','APPROVED','APPROVED'"
     base.sql(f"""
     INSERT INTO public.profiles(id) VALUES('{STORE}'),('{OTHER}'),('{MASTER}');

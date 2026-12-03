@@ -1,0 +1,92 @@
+-- ShopDrive + Asaas, Phase 6.1 - Control C2, part 2: behavioural attempts AFTER migration 0098 is applied.
+-- NOT TO BE RUN on the hosted database without a specific authorization from the user.
+-- Vehicle: the agent's psql session, which Lovable documents as the internal maintenance role sandbox_exec.
+-- It proves nothing about sandbox_exec_nkoogfznnqlnragbauez nor about the authenticator + service_role path.
+-- No order, customer or financial row is read or named: every attempt uses DEFAULT VALUES, "WHERE false" or NULLs.
+-- Every attempt runs inside its own BEGIN ... ROLLBACK, so nothing can persist even if an attempt were accepted.
+-- TRUNCATE is deliberately not attempted (it cannot be limited to zero rows); it is covered by the read-only part.
+\set ON_ERROR_STOP off
+\set VERBOSITY verbose
+\set SHOW_CONTEXT always
+\pset tuples_only on
+\pset format unaligned
+
+-- 0. The session must be the expected role, with no role installed; otherwise nothing is attempted.
+SELECT (session_user = 'sandbox_exec' AND current_user = 'sandbox_exec'
+        AND coalesce(nullif(current_setting('role', true), ''), 'none') = 'none') AS c2_expected_session \gset
+\if :c2_expected_session
+\echo C2-00 session is sandbox_exec
+\else
+\echo C2-ABORT unexpected session identity: nothing was attempted
+\quit
+\endif
+SELECT 'C2-00 rows before: ' || (SELECT count(*) FROM public.store_charges) || ' / ' || (SELECT count(*) FROM public.asaas_order_payer_associations);
+
+-- 1. Control A, statement level. sandbox_exec formally holds INSERT, so the privilege check passes and the first
+--    thing that runs is the guard trigger, before any row is formed (no default, constraint or foreign key is reached).
+--    Expected: ERROR 42501 ASAAS_FINANCIAL_DIRECT_WRITE_BLOCKED, CONTEXT _guard_asaas_financial_writer().
+--    Any other error (for example a NOT NULL violation) means the guard did NOT act: report as a failure.
+\echo C2-01 INSERT into store_charges
+BEGIN;
+SET LOCAL lock_timeout = '3s';
+INSERT INTO public.store_charges DEFAULT VALUES;
+ROLLBACK;
+\echo C2-02 INSERT into asaas_order_payer_associations
+BEGIN;
+SET LOCAL lock_timeout = '3s';
+INSERT INTO public.asaas_order_payer_associations DEFAULT VALUES;
+ROLLBACK;
+
+-- 2. Missing privilege (not Control A): sandbox_exec holds no UPDATE or DELETE. "WHERE false" touches no row.
+--    Expected: ERROR 42501 permission denied for table.
+\echo C2-03 UPDATE store_charges
+BEGIN;
+SET LOCAL lock_timeout = '3s';
+UPDATE public.store_charges SET id = id WHERE false;
+ROLLBACK;
+\echo C2-04 DELETE store_charges
+BEGIN;
+SET LOCAL lock_timeout = '3s';
+DELETE FROM public.store_charges WHERE false;
+ROLLBACK;
+\echo C2-05 UPDATE asaas_order_payer_associations
+BEGIN;
+SET LOCAL lock_timeout = '3s';
+UPDATE public.asaas_order_payer_associations SET id = id WHERE false;
+ROLLBACK;
+\echo C2-06 DELETE asaas_order_payer_associations
+BEGIN;
+SET LOCAL lock_timeout = '3s';
+DELETE FROM public.asaas_order_payer_associations WHERE false;
+ROLLBACK;
+
+-- 3. Missing privilege (NOT Control B): sandbox_exec holds no EXECUTE on the two functions.
+--    Expected: ERROR 42501 permission denied for function. This does not exercise the executor check.
+\echo C2-07 reserve_asaas_charge
+BEGIN;
+SELECT public.reserve_asaas_charge(NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+ROLLBACK;
+\echo C2-08 get_asaas_charge_reservation
+BEGIN;
+SELECT public.get_asaas_charge_reservation(NULL, NULL, NULL, NULL, NULL);
+ROLLBACK;
+
+-- 4. Conditions Controls A and B rely on: the role can install no other role and cannot switch triggers off.
+--    SET LOCAL only: even if accepted, the setting ends with the ROLLBACK.
+--    Expected: ERROR 42501 permission denied to set role / to set parameter.
+\echo C2-09 assume service_role
+BEGIN;
+SET LOCAL ROLE service_role;
+ROLLBACK;
+\echo C2-10 assume the owner
+BEGIN;
+SET LOCAL ROLE postgres;
+ROLLBACK;
+\echo C2-11 switch triggers off
+BEGIN;
+SET LOCAL session_replication_role = replica;
+ROLLBACK;
+
+-- 5. Nothing persisted, and the session ends with no transaction open and no role installed.
+SELECT 'C2-12 rows after: ' || (SELECT count(*) FROM public.store_charges) || ' / ' || (SELECT count(*) FROM public.asaas_order_payer_associations);
+SELECT 'C2-12 session after: ' || session_user || ' / ' || current_user || ' / ' || coalesce(nullif(current_setting('role', true), ''), 'none');
