@@ -394,6 +394,65 @@ export type Database = {
           },
         ]
       }
+      asaas_order_payer_associations: {
+        Row: {
+          authorized_by: string
+          created_at: string
+          environment: string
+          id: string
+          order_id: string
+          store_asaas_account_id: string
+          store_asaas_customer_id: string
+          store_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          authorized_by: string
+          created_at?: string
+          environment: string
+          id?: string
+          order_id: string
+          store_asaas_account_id: string
+          store_asaas_customer_id: string
+          store_id: string
+        }
+        Update: {
+          authorized_by?: string
+          created_at?: string
+          environment?: string
+          id?: string
+          order_id?: string
+          store_asaas_account_id?: string
+          store_asaas_customer_id?: string
+          store_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "asaas_order_payer_associations_order_fkey"
+            columns: ["order_id", "store_id"]
+            isOneToOne: false
+            referencedRelation: "orders"
+            referencedColumns: ["id", "store_owner_id"]
+          },
+          {
+            foreignKeyName: "asaas_order_payer_associations_payer_fkey"
+            columns: [
+              "store_asaas_customer_id",
+              "store_id",
+              "environment",
+              "store_asaas_account_id",
+            ]
+            isOneToOne: false
+            referencedRelation: "store_asaas_customers"
+            referencedColumns: [
+              "id",
+              "store_id",
+              "environment",
+              "store_asaas_account_id",
+            ]
+          },
+        ]
+      }
       asaas_subaccount_creation_authorizations: {
         Row: {
           actor_id: string
@@ -7069,12 +7128,14 @@ export type Database = {
       store_charges: {
         Row: {
           asaas_payment_id: string | null
+          attempt_token: string | null
           bank_slip_url: string | null
           bar_code: string | null
           billing_type: string
           cancelled_at: string | null
           confirmed_at: string | null
           created_at: string
+          currency: string
           customer_profile_id: string | null
           due_date: string
           environment: string
@@ -7084,14 +7145,21 @@ export type Database = {
           identification_field: string | null
           invoice_url: string | null
           last_error_code: string | null
+          lease_expires_at: string | null
           net_value: number | null
           order_id: string
+          original_due_date: string
+          original_value: number
           provider: string
           provider_status: string | null
+          reservation_state: string
+          reserved_by: string
+          send_started_at: string | null
           settled_at: string | null
           split_value: number | null
           status: string
-          store_asaas_customer_id: string | null
+          store_asaas_account_id: string
+          store_asaas_customer_id: string
           store_id: string
           updated_at: string
           value: number
@@ -7099,12 +7167,14 @@ export type Database = {
         ComputedFields: never
         Insert: {
           asaas_payment_id?: string | null
+          attempt_token?: string | null
           bank_slip_url?: string | null
           bar_code?: string | null
           billing_type: string
           cancelled_at?: string | null
           confirmed_at?: string | null
           created_at?: string
+          currency?: string
           customer_profile_id?: string | null
           due_date: string
           environment: string
@@ -7114,26 +7184,35 @@ export type Database = {
           identification_field?: string | null
           invoice_url?: string | null
           last_error_code?: string | null
+          lease_expires_at?: string | null
           net_value?: number | null
           order_id: string
+          original_due_date: string
+          original_value: number
           provider?: string
           provider_status?: string | null
+          reservation_state?: string
+          reserved_by: string
+          send_started_at?: string | null
           settled_at?: string | null
           split_value?: number | null
           status?: string
-          store_asaas_customer_id?: string | null
+          store_asaas_account_id: string
+          store_asaas_customer_id: string
           store_id: string
           updated_at?: string
           value: number
         }
         Update: {
           asaas_payment_id?: string | null
+          attempt_token?: string | null
           bank_slip_url?: string | null
           bar_code?: string | null
           billing_type?: string
           cancelled_at?: string | null
           confirmed_at?: string | null
           created_at?: string
+          currency?: string
           customer_profile_id?: string | null
           due_date?: string
           environment?: string
@@ -7143,24 +7222,31 @@ export type Database = {
           identification_field?: string | null
           invoice_url?: string | null
           last_error_code?: string | null
+          lease_expires_at?: string | null
           net_value?: number | null
           order_id?: string
+          original_due_date?: string
+          original_value?: number
           provider?: string
           provider_status?: string | null
+          reservation_state?: string
+          reserved_by?: string
+          send_started_at?: string | null
           settled_at?: string | null
           split_value?: number | null
           status?: string
-          store_asaas_customer_id?: string | null
+          store_asaas_account_id?: string
+          store_asaas_customer_id?: string
           store_id?: string
           updated_at?: string
           value?: number
         }
         Relationships: [
           {
-            foreignKeyName: "store_charges_asaas_customer_tenant_fkey"
-            columns: ["store_asaas_customer_id", "store_id", "environment"]
+            foreignKeyName: "store_charges_account_tenant_fkey"
+            columns: ["store_asaas_account_id", "store_id", "environment"]
             isOneToOne: false
-            referencedRelation: "store_asaas_customers"
+            referencedRelation: "store_asaas_accounts"
             referencedColumns: ["id", "store_id", "environment"]
           },
           {
@@ -7171,11 +7257,28 @@ export type Database = {
             referencedColumns: ["id"]
           },
           {
-            foreignKeyName: "store_charges_order_id_fkey"
-            columns: ["order_id"]
+            foreignKeyName: "store_charges_order_store_fkey"
+            columns: ["order_id", "store_id"]
             isOneToOne: false
             referencedRelation: "orders"
-            referencedColumns: ["id"]
+            referencedColumns: ["id", "store_owner_id"]
+          },
+          {
+            foreignKeyName: "store_charges_payer_tenant_account_fkey"
+            columns: [
+              "store_asaas_customer_id",
+              "store_id",
+              "environment",
+              "store_asaas_account_id",
+            ]
+            isOneToOne: false
+            referencedRelation: "store_asaas_customers"
+            referencedColumns: [
+              "id",
+              "store_id",
+              "environment",
+              "store_asaas_account_id",
+            ]
           },
           {
             foreignKeyName: "store_charges_store_id_fkey"
@@ -9656,6 +9759,10 @@ export type Database = {
         }
         Returns: string
       }
+      _assert_asaas_financial_executor: {
+        Args: Record<PropertyKey, never>
+        Returns: undefined
+      }
       _assert_catalog_draft_config: {
         Args: { _config: Json; _uid: string }
         Returns: undefined
@@ -10703,6 +10810,16 @@ export type Database = {
           total_active: number
         }[]
       }
+      get_asaas_charge_reservation: {
+        Args: {
+          p_account_id: string
+          p_actor: string
+          p_environment: string
+          p_order_id: string
+          p_store_id: string
+        }
+        Returns: Json
+      }
       get_banner_metrics: {
         Args: { p_banner_id: string; p_days?: number }
         Returns: {
@@ -11103,6 +11220,18 @@ export type Database = {
       replace_manual_order_items: {
         Args: { p_items: Json; p_order_id: string }
         Returns: undefined
+      }
+      reserve_asaas_charge: {
+        Args: {
+          p_account_id: string
+          p_actor: string
+          p_customer_id: string
+          p_due_date: string
+          p_environment: string
+          p_order_id: string
+          p_store_id: string
+        }
+        Returns: Json
       }
       reserve_asaas_customer: {
         Args: {
