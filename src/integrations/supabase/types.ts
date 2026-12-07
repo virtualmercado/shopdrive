@@ -9759,6 +9759,14 @@ export type Database = {
         }
         Returns: string
       }
+      _assert_asaas_admin_executor: {
+        Args: Record<PropertyKey, never>
+        Returns: undefined
+      }
+      _assert_asaas_backend_executor: {
+        Args: Record<PropertyKey, never>
+        Returns: undefined
+      }
       _assert_asaas_financial_executor: {
         Args: Record<PropertyKey, never>
         Returns: undefined
