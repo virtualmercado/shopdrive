@@ -266,3 +266,8 @@ Spec: IMPLEMENTAÇÃO ESTRUTURAL — CUSTOM DOMAINS V2 (upload 2026-10-31). Flag
 - [x] Correção 0081 (só essa regra), aplicada; testes em banco descartável, armazenamento real e navegador
 - [ ] Limpeza de arquivo enviado quando o salvamento do produto falha — comportamento antigo mantido, aguardando decisão do usuário
 - [x] Ícones de categoria na loja vinculada: política INSERT "Users can upload category icons" alinhada a `merchant_request_store_id()` (migration 0082); validado em banco descartável, Storage real e navegador
+
+## Asaas — hardening complementar das Fases 1 a 5.2 (migration 0099) — 2026-12-07
+- [x] Proposta refinada (`docs/asaas-hardening-0099-migration.sql`, SHA 4d090c91…edb106), conferências externas, referência de reversão e 153 verificações em banco descartável
+- [ ] Aplicar a 0099 — aguardando aprovação expressa do SHA-256 pelo usuário
+- [ ] Correspondência entre Edge Functions implantadas e repositório — não comprovável por leitura; aguardando decisão do usuário sobre reimplantação

@@ -1,0 +1,155 @@
+ok   A01 the precondition lists the 15 functions with the body hashes read from the hosted catalog
+ok   A02 the replica holds the same 15 bodies as the hosted catalog (hash by hash)
+ok   A03 no nominal reference to the platform-managed roles, comments included
+ok   A04 the only roles named are anon, authenticated, authenticator and service_role
+ok   A05 every GRANT and REVOKE addresses only PUBLIC, anon, authenticated or service_role
+ok   A06 no transaction control, role switch, owner/role/default-privilege change, drop or data statement outside function bodies
+ok   A07 external conference before application: 12 lines, all true (read-only role)
+ok   B01 a reviewed function was changed beforehand: migration refused (ASAAS_0099_PRESTATE_FUNCTION_MISMATCH), full rollback
+ok   B02 an object with a name of this migration already exists: migration refused (ASAAS_0099_PRESTATE_OBJECT_EXISTS), full rollback
+ok   B03 UPDATE granted to another role: migration refused (ASAAS_0099_UNEXPECTED_TABLE_PRIVILEGE), full rollback
+ok   B04 grantable SELECT: migration refused (ASAAS_0099_UNEXPECTED_TABLE_PRIVILEGE), full rollback
+ok   B05 column-level grant: migration refused (ASAAS_0099_UNEXPECTED_TABLE_PRIVILEGE), full rollback
+ok   B06 REFERENCES or TRIGGER granted: migration refused (ASAAS_0099_UNEXPECTED_TABLE_PRIVILEGE), full rollback
+ok   B07 write inherited through a membership (no direct grant): migration refused (ASAAS_0099_DIRECT_WRITE_STILL_GRANTED), full rollback
+ok   B08 INSERT inherited by an application role: migration refused (ASAAS_0099_DIRECT_WRITE_STILL_GRANTED), full rollback
+ok   B09 SELECT inherited by anon: migration refused (ASAAS_0099_UNEXPECTED_TABLE_PRIVILEGE), full rollback
+ok   B10 grantable EXECUTE on an RPC: migration refused (ASAAS_0099_UNEXPECTED_FUNCTION_PRIVILEGE), full rollback
+ok   B11 EXECUTE of the shared TRUNCATE guard given to service_role: migration refused (ASAAS_0099_UNEXPECTED_FUNCTION_PRIVILEGE), full rollback
+ok   B12 EXECUTE of a backend RPC inherited by authenticated: migration refused (ASAAS_0099_UNEXPECTED_FUNCTION_PRIVILEGE), full rollback
+ok   B13 the shared TRUNCATE guard made SECURITY DEFINER: migration refused (ASAAS_0099_FUNCTION_NOT_SAFE), full rollback
+ok   B14 a Phase 6.1 guard trigger disabled: migration refused (ASAAS_0099_PHASE61_NOT_AS_EXPECTED), full rollback
+ok   B15 row-level security disabled on one table: migration refused (ASAAS_0099_RLS_NOT_AS_EXPECTED), full rollback
+ok   B16 an extra policy on one of the five tables: migration refused (ASAAS_0099_RLS_NOT_AS_EXPECTED), full rollback
+ok   B17 the administrative policy of the visibility table widened to anon: migration refused (ASAAS_0099_RLS_NOT_AS_EXPECTED), full rollback
+ok   B18 the administrative policy condition replaced: migration refused (ASAAS_0099_RLS_NOT_AS_EXPECTED), full rollback
+ok   B19 an earlier integrity trigger disabled: migration refused (ASAAS_0099_PROTECTION_TRIGGER_NOT_AS_EXPECTED), full rollback
+ok   B20 an earlier integrity trigger limited to replica mode: migration refused (ASAAS_0099_PROTECTION_TRIGGER_NOT_AS_EXPECTED), full rollback
+ok   B21 an unknown trigger on one of the six tables: migration refused (ASAAS_0099_UNEXPECTED_TRIGGER), full rollback
+ok   B22 authenticator can no longer switch to service_role: migration refused (ASAAS_0099_API_PATH_NOT_AS_EXPECTED), full rollback
+ok   B23 authenticated made able to bypass RLS: migration refused (ASAAS_0099_API_PATH_NOT_AS_EXPECTED), full rollback
+ok   B24 one table owned by another role: migration refused, full rollback
+ok   B25 after the 24 refusals the replica is back to the exact starting state
+ok   B26 variant: one RPC without the executor check: migration refused (ASAAS_0099_FUNCTION_NOT_SAFE), full rollback
+ok   B27 variant: executor check not the first statement: migration refused (ASAAS_0099_FUNCTION_NOT_SAFE), full rollback
+ok   B28 variant: one extra change inside an RPC body: migration refused (ASAAS_0099_FUNCTION_NOT_SAFE), full rollback
+ok   B29 variant: an administrative RPC with the backend check: migration refused (ASAAS_0099_FUNCTION_NOT_SAFE), full rollback
+ok   B30 variant: the write guard as SECURITY DEFINER: migration refused (ASAAS_0099_FUNCTION_NOT_SAFE), full rollback
+ok   B31 variant: an executor check as SECURITY DEFINER: migration refused (ASAAS_0099_FUNCTION_NOT_SAFE), full rollback
+ok   B32 variant: a guard trigger with fewer events: migration refused (ASAAS_0099_PROTECTION_TRIGGER_NOT_AS_EXPECTED), full rollback
+ok   B33 variant: a guard trigger with a WHEN condition: migration refused (ASAAS_0099_PROTECTION_TRIGGER_NOT_AS_EXPECTED), full rollback
+ok   B34 variant: a TRUNCATE trigger missing: migration refused (ASAAS_0099_PROTECTION_TRIGGER_NOT_AS_EXPECTED), full rollback
+ok   B35 variant: a guard trigger created disabled: migration refused (ASAAS_0099_PROTECTION_TRIGGER_NOT_AS_EXPECTED), full rollback
+ok   B36 variant: service_role keeps direct writes: migration refused (ASAAS_0099_UNEXPECTED_TABLE_PRIVILEGE), full rollback
+ok   B37 variant: authenticated keeps reading a financial table: migration refused (ASAAS_0099_UNEXPECTED_TABLE_PRIVILEGE), full rollback
+ok   B38 variant: the administrative read of the visibility table lost: migration refused (ASAAS_0099_UNEXPECTED_TABLE_PRIVILEGE), full rollback
+ok   B39 variant: a guard trigger that would not fire first: migration refused (ASAAS_0099_), full rollback
+ok   B40 after all refusals: structure, roles, default privileges and data identical to the starting state
+ok   C01 the migration applies in one transaction, by the non-superuser owner, assuming no role
+ok   C02 the 15 functions keep oid, signature, parameter names and defaults, return type, language, volatility, SECURITY DEFINER, owner and ACL
+ok   C03 each of the 15 bodies is the previous body plus exactly one line (the executor check, first statement); the only attribute changed is the search_path
+ok   C04 the other 11 Asaas functions (incl. the 7 of Phase 6.1, the merchant read and the 3-argument stub) are byte-for-byte untouched
+ok   C05 exactly 3 functions were created
+ok   C06 record_asaas_customer_unknown keeps its 6 parameters and boolean return; no second overload exists
+ok   C07 roles, attributes, memberships, default privileges, schema ACL and every row of the 8 tables are unchanged by the application
+ok   C08 external conference after application: 14 lines, all true (read-only role)
+ok   C09 the 18 triggers: 6 row guards (31), statement guards 62 x4, 46 (payers) and 54 (visibility), 6 TRUNCATE blocks (34), all enabled
+ok   D01 admin_set_asaas_homologation_ui_access (admin JWT)
+ok   D02 get_my_asaas_homologation_ui_access (merchant JWT)
+ok   D03 administrative read of the visibility table preserved (admin sees 2 rows; a merchant sees none)
+ok   D04 admin_authorize_asaas_subaccount_creation (admin JWT)
+ok   D05 begin_asaas_subaccount_creation (service path) -> claimed
+ok   D06 webhook during creation -> deferred, event kept as received (pending)
+ok   D07 capture_asaas_subaccount_credentials -> true
+ok   D08 complete_asaas_subaccount_creation -> true, account active
+ok   D09 apply_asaas_account_webhook -> reconciliation_required
+ok   D10 reprocessing of pending webhooks (one received, one in error) -> processed, events 2
+ok   D11 webhook idempotency preserved: repeated event -> duplicate; old revision -> stale_observation
+ok   D12 second begin during the lease -> creation_in_progress (idempotency preserved)
+ok   D13 creation failure: fail_asaas_subaccount_creation -> true, account in error with the code, attempt released
+ok   D14 after the failure: repeated fail -> false; new begin -> reconciliation_required (no automatic re-creation)
+ok   D15 untouched 3-argument stub still answers creation_not_authorized
+ok   D16 _lock_asaas_customer_scope called directly by the backend (as the Edge Function does)
+ok   D17 reserve_asaas_customer -> reserved
+ok   D18 repeated reservation -> reservation_exists (idempotency preserved)
+ok   D19 admin_authorize_asaas_customer_send (admin JWT)
+ok   D20 claim_asaas_customer_send -> claimed
+ok   D21 complete_asaas_customer_reservation -> linked
+ok   D22 record_asaas_customer_unknown before any send -> false, nothing recorded (rule preserved)
+ok   D23 inconclusive send: record_asaas_customer_unknown -> true, payer in unknown/RESULT_UNKNOWN
+ok   D24 inconclusive stays inconclusive: lookup with 0 matches -> reconciliation_required; a new send is not released
+ok   D25 inconclusive resolved by a single match -> linked
+ok   D26 recovery of a reservation still within its lease -> ASAAS_CUSTOMER_RECOVERY_BLOCKED (rule preserved)
+ok   D27 expired reservation: claim -> recovery_required
+ok   D28 admin_recover_asaas_customer_reservation -> recovered, new attempt token, old authorization disabled
+ok   D29 after recovery the normal cycle completes: authorize -> claim -> linked
+ok   D30 non-admin JWT on an administrative RPC -> same refusal as before ("Acesso negado.")
+ok   D31 non-admin JWT on an administrative RPC -> same refusal as before ("forbidden")
+ok   D32 non-admin JWT on an administrative RPC -> same refusal as before ("ASAAS_CUSTOMER_FORBIDDEN")
+ok   D33 Phase 6.1 reserve_asaas_charge on top of 0099 -> reserved
+ok   D34 Phase 6.1 get_asaas_charge_reservation -> found
+ok   D35 the backend still reads the six tables (Edge Function lookups)
+ok   E01 ON DELETE SET NULL: a commercial profile deleted by the application -> only customer_profile_id becomes NULL, payer preserved
+ok   E02 ON DELETE SET NULL triggered by a platform login role (not an accepted origin) -> still works, payer preserved
+ok   E03 ON DELETE CASCADE: account deletion by the auth service removes the store and its visibility row; the other row stays
+ok   E04 ON DELETE RESTRICT unchanged: a store with an Asaas subaccount still cannot be deleted; nothing is removed
+ok   E05 deleting a linked payer (referenced by authorizations and the association), owner -> refused by violates foreign key constraint
+ok   E06 owner path (administrative exception) still writes
+ok   F-G01-T01a admin_set_asaas_homologation_ui_access, internal role -> refused by permission denied for function
+ok   F-G01-T01b admin_set_asaas_homologation_ui_access, project internal role with forged admin identity -> refused by ASAAS_ADMIN_EXECUTOR_NOT_AUTHORIZED
+ok   F-G01-T02a admin_authorize_asaas_subaccount_creation, internal role -> refused by permission denied for function
+ok   F-G01-T02b admin_authorize_asaas_subaccount_creation, project internal role with forged admin identity -> refused by ASAAS_ADMIN_EXECUTOR_NOT_AUTHORIZED
+ok   F-G02-T01a reserve_asaas_customer, internal role -> refused by permission denied for function
+ok   F-G02-T01b reserve_asaas_customer, project internal role passing the Master as actor -> refused by ASAAS_BACKEND_EXECUTOR_NOT_AUTHORIZED
+ok   F-G03-T01a direct INSERT into store_asaas_accounts, internal role -> refused by ASAAS_DIRECT_WRITE_BLOCKED
+ok   F-G03-T01b direct INSERT into store_asaas_accounts, project internal role -> refused by ASAAS_DIRECT_WRITE_BLOCKED
+ok   F-G03-T01c direct INSERT into store_asaas_accounts, web client (authenticated) -> refused by permission denied for table
+ok   F-G03-T02a direct INSERT into store_asaas_customers, internal role -> refused by ASAAS_DIRECT_WRITE_BLOCKED
+ok   F-G03-T02b direct INSERT into store_asaas_customers, project internal role -> refused by ASAAS_DIRECT_WRITE_BLOCKED
+ok   F-G03-T02c direct INSERT into store_asaas_customers, web client (authenticated) -> refused by permission denied for table
+ok   F-G03-T03a direct INSERT into asaas_subaccount_creation_authorizations, internal role -> refused by ASAAS_DIRECT_WRITE_BLOCKED
+ok   F-G03-T03b direct INSERT into asaas_subaccount_creation_authorizations, project internal role -> refused by ASAAS_DIRECT_WRITE_BLOCKED
+ok   F-G03-T03c direct INSERT into asaas_subaccount_creation_authorizations, web client (authenticated) -> refused by permission denied for table
+ok   F-G03-T04a direct INSERT into asaas_customer_send_authorizations, internal role -> refused by ASAAS_DIRECT_WRITE_BLOCKED
+ok   F-G03-T04b direct INSERT into asaas_customer_send_authorizations, project internal role -> refused by ASAAS_DIRECT_WRITE_BLOCKED
+ok   F-G03-T04c direct INSERT into asaas_customer_send_authorizations, web client (authenticated) -> refused by permission denied for table
+ok   F-G03-T05a direct INSERT into asaas_webhook_events, internal role -> refused by ASAAS_DIRECT_WRITE_BLOCKED
+ok   F-G03-T05b direct INSERT into asaas_webhook_events, project internal role -> refused by ASAAS_DIRECT_WRITE_BLOCKED
+ok   F-G03-T05c direct INSERT into asaas_webhook_events, web client (authenticated) -> refused by permission denied for table
+ok   F-G03-T06a direct INSERT into asaas_baas_ui_access, internal role -> refused by ASAAS_DIRECT_WRITE_BLOCKED
+ok   F-G03-T06b direct INSERT into asaas_baas_ui_access, project internal role -> refused by ASAAS_DIRECT_WRITE_BLOCKED
+ok   F-G03-T06c direct INSERT into asaas_baas_ui_access, web client (authenticated) -> refused by permission denied for table
+ok   F-G04-T01a apply_asaas_account_webhook, internal role -> refused by permission denied for function
+ok   F-G04-T01b apply_asaas_account_webhook, project internal role reusing the stored token hash -> refused by ASAAS_BACKEND_EXECUTOR_NOT_AUTHORIZED
+ok   F-G04-T02a reconcile_asaas_account_events, internal role -> refused by permission denied for function
+ok   F-G04-T02b reconcile_asaas_account_events, project internal role reusing the stored token hash -> refused by ASAAS_BACKEND_EXECUTOR_NOT_AUTHORIZED
+ok   F-G05-T01a begin_asaas_subaccount_creation with an active authorization, internal role -> refused by permission denied for function
+ok   F-G05-T01b begin_asaas_subaccount_creation with an active authorization, project internal role -> refused by ASAAS_BACKEND_EXECUTOR_NOT_AUTHORIZED
+ok   F-G05-T02a claim_asaas_customer_send with an active authorization, internal role -> refused by permission denied for function
+ok   F-G05-T02b claim_asaas_customer_send with an active authorization, project internal role -> refused by ASAAS_BACKEND_EXECUTOR_NOT_AUTHORIZED
+ok   F-G06-T01 service_role direct INSERT into store_charges -> refused by permission denied for table
+ok   F-G06-T02 service_role direct INSERT into asaas_order_payer_associations -> refused by permission denied for table
+ok   F-G06-T03 service_role direct INSERT into store_asaas_customers -> refused by permission denied for table
+ok   F-G06-T04 service_role direct UPDATE forcing linked -> refused by permission denied for table
+ok   F-G06-T05 service_role direct INSERT into asaas_subaccount_creation_authorizations -> refused by permission denied for table
+ok   F-G06-T06 service_role direct INSERT into asaas_customer_send_authorizations -> refused by permission denied for table
+ok   F39 38 scenarios executed; not one row of the eight tables changed (active authorizations still unconsumed)
+ok   F40 trigger-level refusal for service_role even if the privilege came back (Control A alone) -> refused by ASAAS_DIRECT_WRITE_BLOCKED
+ok   F41 TRUNCATE of store_asaas_accounts by the owner -> refused by ASAAS_
+ok   F42 TRUNCATE of store_asaas_customers by the owner -> refused by ASAAS_
+ok   F43 TRUNCATE of asaas_subaccount_creation_authorizations by the owner -> refused by ASAAS_
+ok   F44 TRUNCATE of asaas_customer_send_authorizations by the owner -> refused by ASAAS_
+ok   F45 TRUNCATE of asaas_webhook_events by the owner -> refused by ASAAS_
+ok   F46 TRUNCATE of asaas_baas_ui_access by the owner -> refused by ASAAS_
+ok   F47 direct call of the executor check by the project internal role -> refused by ASAAS_BACKEND_EXECUTOR_NOT_AUTHORIZED
+ok   F48 direct DELETE of a visibility row by the project internal role (store still exists) -> refused by permission denied for table
+ok   F49 platform storage login switched to service_role (not the API login) -> refused by ASAAS_BACKEND_EXECUTOR_NOT_AUTHORIZED
+ok   F50 backend RPC called with an admin JWT (authenticated) -> refused by permission denied for function
+ok   F51 nothing changed after the complementary refusals
+ok   G01 the pre-state file runs in one transaction by the owner
+ok   G02 after the reversal the 26 functions equal the pre-migration catalog exactly (definition, attributes, owner, ACL, oid)
+ok   G03 after the reversal tables, ACLs, triggers, policies, roles and default privileges equal the starting state exactly
+ok   G04 the reversal keeps every record, processed event and authorization
+ok   G05 the migration applies again over existing records and the post conference is all true
+
+153 of 153 checks passed. SQL sha256 4d090c9174943393dc8acc6324a592b0ae2e2c26b579ee301b815fafa4edb106
