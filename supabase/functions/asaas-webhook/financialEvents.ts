@@ -11,12 +11,28 @@ export interface FinancialEvent {
   payloadHash: string;
 }
 
+/** Summary of a refund list. `doneTotal` is a money text only when the list is complete and has concluded refunds. */
+export interface RefundEvidence {
+  complete: boolean;
+  count: number;
+  doneCount: number;
+  doneTotal: string | null;
+}
+
 const PAYMENT_ID = /^pay_[A-Za-z0-9]{6,64}$/;
 const CUSTOMER_ID = /^cus_[A-Za-z0-9]{1,64}$/;
 const ENUM = /^[A-Z][A-Z0-9_]{0,59}$/;
 const DAY = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/;
 const MOMENT = /^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}$/;
 const PRINTABLE = /^[\x21-\x7e]+$/;
+const MAX_CENTS = 9_999_999_999;
+// Refund situations documented for GET /v3/payments/{id}/refunds. Only DONE is returned money.
+const REFUND_STATUSES = new Set(["PENDING", "AWAITING_CRITICAL_ACTION_AUTHORIZATION", "AWAITING_CUSTOMER_EXTERNAL_AUTHORIZATION", "CANCELLED", "DONE"]);
+const MONEY_FIELDS = ["value", "netValue", "originalValue", "interestValue"] as const;
+/** Documented page size limit of the provider lists; also the size the backend asks for. */
+export const REFUND_PAGE_LIMIT = 100;
+/** Above this many pages the list is treated as incomplete instead of being read without bound. */
+export const REFUND_MAX_PAGES = 20;
 
 export function isFinancialEventType(value: unknown): value is string {
   return typeof value === "string" && /^PAYMENT_[A-Z0-9_]{1,110}$/.test(value);
@@ -48,50 +64,105 @@ export function moneyText(value: unknown): string | null {
   return exact === null ? null : centsText(exact);
 }
 
+const nonNegativeInteger = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+
+/**
+ * Adds up the concluded refunds of a list. Every item is read: nothing is cut off. A list is not complete, and
+ * yields no total, when any item is unreadable, has an undocumented situation, or is concluded without an exact
+ * positive amount. An incomplete list is never presented as a financial total.
+ */
+export function summarizeRefunds(items: unknown): RefundEvidence {
+  if (!Array.isArray(items)) return { complete: false, count: 0, doneCount: 0, doneTotal: null };
+  let complete = true;
+  let doneCount = 0;
+  let total = 0;
+  for (const item of items) {
+    const status = isRecord(item) ? matching(item.status, ENUM, 60) : null;
+    if (!isRecord(item) || !status || !REFUND_STATUSES.has(status)) {
+      complete = false;
+      continue;
+    }
+    if (status !== "DONE") continue;
+    const amount = cents(item.value);
+    if (amount === null || amount <= 0) {
+      complete = false;
+      continue;
+    }
+    doneCount += 1;
+    total += amount;
+  }
+  if (total > MAX_CENTS) complete = false;
+  return { complete, count: items.length, doneCount, doneTotal: complete && doneCount > 0 ? centsText(total) : null };
+}
+
+/**
+ * Official refund list, page by page (GET /v3/payments/{id}/refunds: object, hasMore, totalCount, limit, offset,
+ * data). The result is complete only when the pages are contiguous from offset 0, the last one says there is no
+ * more, every page agrees on totalCount and the items read are exactly totalCount. Anything else is incomplete.
+ */
+export function sanitizeRefundPages(pages: unknown): RefundEvidence {
+  const incomplete: RefundEvidence = { complete: false, count: 0, doneCount: 0, doneTotal: null };
+  if (!Array.isArray(pages) || pages.length === 0 || pages.length > REFUND_MAX_PAGES) return incomplete;
+  const items: unknown[] = [];
+  let totalCount: number | null = null;
+  for (let index = 0; index < pages.length; index += 1) {
+    const page = pages[index];
+    if (!isRecord(page) || !Array.isArray(page.data) || typeof page.hasMore !== "boolean"
+      || !nonNegativeInteger(page.totalCount) || !nonNegativeInteger(page.offset)) return incomplete;
+    if (page.offset !== items.length || page.hasMore !== (index < pages.length - 1)) return incomplete;
+    if (totalCount !== null && page.totalCount !== totalCount) return incomplete;
+    if (page.hasMore && page.data.length === 0) return incomplete;
+    totalCount = page.totalCount;
+    for (const item of page.data) items.push(item);
+  }
+  if (totalCount !== items.length) return { ...incomplete, count: items.length };
+  return summarizeRefunds(items);
+}
+
 /**
  * Keeps only what charge reconciliation needs, in a fixed key order. Payer documents, names, addresses, card
- * data, descriptions and links are never copied.
+ * data, descriptions and links are never copied. A monetary field that is present but not an exact amount is
+ * listed in invalidFields (an absent optional field is just null). The refund list embedded in a notification
+ * is kept as a summary and is evidence only: refund totals come from the official list.
  */
 export function sanitizePayment(value: unknown): Record<string, unknown> | null {
   if (!isRecord(value)) return null;
   const id = matching(value.id, PAYMENT_ID, 70);
   if (!id) return null;
-  const refunds: Array<Record<string, unknown>> = [];
-  let refunded = 0;
-  let done = false;
-  if (Array.isArray(value.refunds)) {
-    for (const item of value.refunds.slice(0, 50)) {
-      if (!isRecord(item)) continue;
-      const status = matching(item.status, ENUM, 60);
-      const amount = cents(item.value);
-      refunds.push({ status, value: amount === null ? null : centsText(amount), dateCreated: matching(item.dateCreated, MOMENT, 19) });
-      // Only concluded refunds count as returned money.
-      if (status === "DONE" && amount !== null) {
-        refunded += amount;
-        done = true;
-      }
-    }
+  const money: Record<string, string | null> = {};
+  const invalidFields: string[] = [];
+  for (const field of MONEY_FIELDS) {
+    const raw = value[field];
+    money[field] = moneyText(raw);
+    if (raw !== undefined && raw !== null && money[field] === null) invalidFields.push(field);
   }
+  const embedded = value.refunds === undefined || value.refunds === null ? null : summarizeRefunds(value.refunds);
   return {
     id,
     customer: matching(value.customer, CUSTOMER_ID, 70),
     externalReference: matching(value.externalReference, PRINTABLE, 100),
     billingType: matching(value.billingType, ENUM, 60),
     status: matching(value.status, ENUM, 60),
-    value: moneyText(value.value),
-    netValue: moneyText(value.netValue),
-    originalValue: moneyText(value.originalValue),
-    interestValue: moneyText(value.interestValue),
+    value: money.value,
+    netValue: money.netValue,
+    originalValue: money.originalValue,
+    interestValue: money.interestValue,
+    invalidFields,
     dueDate: matching(value.dueDate, DAY, 10),
     originalDueDate: matching(value.originalDueDate, DAY, 10),
     paymentDate: matching(value.paymentDate, DAY, 10),
     clientPaymentDate: matching(value.clientPaymentDate, DAY, 10),
     confirmedDate: matching(value.confirmedDate, DAY, 10),
     creditDate: matching(value.creditDate, DAY, 10),
-    deleted: value.deleted === true,
-    refundedValue: done && refunded <= 9_999_999_999 ? centsText(refunded) : null,
-    refunds,
+    // Required: an absent or non-boolean indicator is null and the database holds the event.
+    deleted: typeof value.deleted === "boolean" ? value.deleted : null,
+    embeddedRefunds: embedded,
   };
+}
+
+/** Official payment state plus the official refund evidence, as sent to the database. */
+export function buildOfficialSnapshot(payment: Record<string, unknown>, refunds: RefundEvidence | null): Record<string, unknown> {
+  return { ...payment, officialRefunds: refunds };
 }
 
 async function sha256Hex(text: string): Promise<string> {
