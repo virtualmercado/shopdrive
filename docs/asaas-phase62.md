@@ -1,5 +1,7 @@
 # ShopDrive + Asaas — Fase 6.2: Webhooks financeiros seguros
 
+> Este relatório descreve a primeira versão. A proposta foi refinada em 08/12/2026: ver `docs/asaas-phase62-refinement.md`, que prevalece (novos SHA, matriz de estornos, reconciliação com revisão e roteamento fail-safe).
+
 Desenvolvimento exclusivamente local e simulado. Nada foi aplicado ao banco real, publicado ou enviado ao Asaas.
 
 ## Arquitetura

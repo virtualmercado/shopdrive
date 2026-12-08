@@ -2,10 +2,10 @@
 // Runs without network permission: any provider call would fail. The official state is a mock.
 import { assert, assertEquals } from "jsr:@std/assert@1";
 import { hashWebhookAuthToken } from "../supabase/functions/_shared/asaasCrypto.ts";
-import { type FinancialWebhookDeps, handleAsaasFinancialWebhook, routeAsaasWebhook } from "../supabase/functions/asaas-webhook/financialWebhook.ts";
+import { type FinancialWebhookDeps, handleAsaasFinancialWebhook, recoverAsaasFinancialEvents, routeAsaasWebhook } from "../supabase/functions/asaas-webhook/financialWebhook.ts";
 import type { AsaasWebhookDeps } from "../supabase/functions/asaas-webhook/webhook.ts";
 
-const [dsn, TOKEN1, TOKEN2, STORE, ACCOUNT, CUSTOMER, PAY_A, CHARGE_A, PAY_B, CHARGE_B] = Deno.args;
+const [dsn, TOKEN1, TOKEN2, STORE, ACCOUNT, CUSTOMER, PAY_A, CHARGE_A, PAY_B, CHARGE_B, PAY_C, CHARGE_C] = Deno.args;
 if (!dsn?.startsWith("postgresql://authenticator@127.0.0.1:55480/")) throw new Error("Disposable localhost only");
 const T = "public.asaas_financial_webhook_events";
 const q = (v: unknown) => v === null || v === undefined ? "NULL" : `'${String(v).replaceAll("'", "''")}'`;
@@ -18,6 +18,9 @@ async function sqlAt(target: string, query: string) {
 const sql = (query: string) => sqlAt(dsn, query);
 const rpc = async (query: string) => JSON.parse(await sql(query)) as Record<string, unknown>;
 let officialReads = 0;
+let refundReads: number[] = [];
+let official: (id: string) => unknown = (id) => payment(id, CHARGE_B, { status: "RECEIVED", description: "Maria Teste" });
+let refundPages: (offset: number) => unknown = () => ({ object: "list", hasMore: false, totalCount: 0, limit: 100, offset: 0, data: [] });
 function deps(target = dsn): FinancialWebhookDeps {
   return {
     findAccountByTokenHash: async (hash) => {
@@ -26,9 +29,12 @@ function deps(target = dsn): FinancialWebhookDeps {
     },
     record: async ({ storeId, webhookTokenHash, event }) => JSON.parse(await sqlAt(target, `SELECT public.record_asaas_financial_webhook_event(${q(storeId)},${q(webhookTokenHash)},${q(event.eventId)},${q(event.eventType)},${q(event.accountId)},${q(event.paymentId)},${q(JSON.stringify(event.payload))}::jsonb,${q(event.payloadHash)},${q(event.eventCreatedAt)});`)),
     process: (storeId, row) => rpc(`SELECT public.process_asaas_financial_webhook_event(${q(storeId)},${q(row)});`),
-    recover: (storeId) => rpc(`SELECT public.recover_asaas_financial_webhook_events(${q(storeId)},50,false);`),
-    fetchOfficialPayment: async (_store, id) => { officialReads += 1; return payment(id, CHARGE_B, { status: "RECEIVED", description: "Maria Teste" }); },
-    applySnapshot: (storeId, id, snapshot) => rpc(`SELECT public.apply_asaas_charge_provider_snapshot(${q(storeId)},${q(id)},${q(JSON.stringify(snapshot))}::jsonb);`),
+    recover: (storeId, options) => rpc(`SELECT public.recover_asaas_financial_webhook_events(${q(storeId)},${Number(options?.limit ?? 25)},${options?.includeHeld === true},${options?.ignoreSchedule === true});`),
+    listRecoveryStores: (limit) => rpc(`SELECT public.list_asaas_financial_recovery_stores(${Number(limit)});`),
+    beginReconciliation: (storeId, id) => rpc(`SELECT public.begin_asaas_charge_reconciliation(${q(storeId)},${q(id)});`),
+    fetchOfficialPayment: async (_store, id) => { officialReads += 1; return official(id); },
+    fetchOfficialRefunds: async (_store, _id, offset) => { refundReads.push(offset); return refundPages(offset); },
+    applySnapshot: (storeId, id, snapshot, revision) => rpc(`SELECT public.apply_asaas_charge_provider_snapshot(${q(storeId)},${q(id)},${q(JSON.stringify(snapshot))}::jsonb,${Number(revision)});`),
   };
 }
 const payment = (id: string, charge: string, extra: Record<string, unknown> = {}) => ({
@@ -100,10 +106,40 @@ const viewed = event("PAYMENT_BANK_SLIP_VIEWED", payment(PAY_A, CHARGE_A, { stat
 assertEquals((await routeAsaasWebhook(request(viewed), { account, financial: deps() })).body, { received: true, ignored: true });
 assertEquals(await sql(`SELECT count(*) FROM public.asaas_webhook_events WHERE event_id=${q(viewed.id)};`), "0");
 assertEquals(await status(CHARGE_A), "settled");
-// Disabled routing (the deployed state): the charge event follows the existing handler as today.
+// Financial path unavailable: fail safe. The charge event is refused (the provider keeps it) and never becomes an account event.
 const legacy = event("PAYMENT_OVERDUE", payment(PAY_A, CHARGE_A, { status: "OVERDUE" }));
-assertEquals((await routeAsaasWebhook(request(legacy), { account, financial: null })).body, { received: true, ignored: true });
-assertEquals(await sql(`SELECT processing_status FROM public.asaas_webhook_events WHERE event_id=${q(legacy.id)};`), "ignored");
+assertEquals(await routeAsaasWebhook(request(legacy), { account, financial: null }), { status: 503, body: { received: false, error: "financial_processing_unavailable" } });
+assertEquals(await sql(`SELECT count(*) FROM public.asaas_webhook_events WHERE event_id=${q(legacy.id)};`), "0");
 assertEquals(await count(`event_id=${q(legacy.id)}`), 0);
 assertEquals(await status(CHARGE_A), "settled");
+// Partial refunds through the real handler: 60 simulated concluded refunds of 1.00 in two official pages.
+const sixty = Array.from({ length: 60 }, () => ({ status: "DONE", value: 1, dateCreated: "2027-03-02 10:00:00", description: "Maria Teste" }));
+official = (id) => payment(id, CHARGE_C, { status: "RECEIVED" });
+refundPages = (offset) => offset === 0 ? { object: "list", hasMore: true, totalCount: 60, limit: 100, offset: 0, data: sixty.slice(0, 50) }
+  : { object: "list", hasMore: false, totalCount: 60, limit: 100, offset: 50, data: sixty.slice(50) };
+refundReads = [];
+const refundC = (extra = {}) => sql(`SELECT concat_ws('|', status, coalesce(refunded_value::text,'none')) FROM public.store_charges WHERE id=${q(CHARGE_C)};`);
+const partial = event("PAYMENT_PARTIALLY_REFUNDED", payment(PAY_C, CHARGE_C, { status: "RECEIVED", refunds: sixty.slice(0, 50) }));
+assertEquals((await handleAsaasFinancialWebhook(request(partial), deps())).body, { received: true, reconciled: true });
+assertEquals(refundReads, [0, 50]);
+assertEquals(await refundC(), "settled|60.00");
+// The same list read again adds nothing; a truncated official list (first page only) is not used and the event stays pending.
+const again = event("PAYMENT_PARTIALLY_REFUNDED", payment(PAY_C, CHARGE_C, { status: "RECEIVED" }));
+assertEquals((await handleAsaasFinancialWebhook(request(again), deps())).body, { received: true, reconciled: true });
+assertEquals(await refundC(), "settled|60.00");
+refundPages = () => ({ object: "list", hasMore: false, totalCount: 70, limit: 100, offset: 0, data: sixty.slice(0, 50) });
+const truncated = event("PAYMENT_PARTIALLY_REFUNDED", payment(PAY_C, CHARGE_C, { status: "RECEIVED" }));
+assertEquals((await handleAsaasFinancialWebhook(request(truncated), deps())).body, { received: true, reconciled: true });
+assertEquals(await refundC(), "settled|60.00");
+assertEquals(await sql(`SELECT concat_ws('|', processing_status, outcome_code) FROM ${T} WHERE event_id=${q(truncated.id)};`), "received|RECONCILIATION_REQUIRED");
+// Internal recovery, with no new webhook: the pending event is found, the complete simulated list is read and it is closed.
+refundPages = (offset) => offset === 0 ? { object: "list", hasMore: true, totalCount: 60, limit: 100, offset: 0, data: sixty.slice(0, 50) }
+  : { object: "list", hasMore: false, totalCount: 60, limit: 100, offset: 50, data: sixty.slice(50) };
+const run = await recoverAsaasFinancialEvents(deps(), { storeId: STORE, ignoreSchedule: true, limit: 50 });
+assert(run.examined >= 1 && run.reconciled >= 1);
+assertEquals(await sql(`SELECT concat_ws('|', processing_status, outcome_code) FROM ${T} WHERE event_id=${q(truncated.id)};`), "ignored|SUPERSEDED_BY_PROVIDER_STATE");
+assertEquals(await refundC(), "settled|60.00");
+// Cash receipt: stored, held, never a settlement.
+const cash = event("PAYMENT_RECEIVED", payment(PAY_C, CHARGE_C, { status: "RECEIVED_IN_CASH" }));
+assertEquals((await handleAsaasFinancialWebhook(request(cash), deps())).body, { received: true, held: true });
 console.log("PASS: real financial handler and router -> proposed RPCs on the localhost replica; no network, simulated official state only.");

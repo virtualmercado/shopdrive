@@ -1,5 +1,4 @@
-# Fase 6.2 - testes em PostgreSQL descartavel (replica local, dados sinteticos) - 2026-12-07T03:07:46Z
-# python3 scripts/test-asaas-financial-webhook-db.py
+== scripts/test-asaas-financial-webhook-db.py (PostgreSQL descartavel local, dados sinteticos) ==
 ok   A01 no nominal reference to the platform-managed roles, comments included
 ok   A02 every GRANT and REVOKE addresses only PUBLIC, anon, authenticated or service_role
 ok   A03 no transaction control, role or owner change, drop, replace or data statement; orders, gateways and account events are not referenced
@@ -10,12 +9,31 @@ ok   A07 service_role would execute an internal function: proposal refused (ASAA
 ok   A08 an RPC would skip the executor assertion: proposal refused (ASAAS_0100_FUNCTION_NOT_SAFE), full rollback
 ok   A09 the write guard trigger would be missing: proposal refused (ASAAS_0100_PROTECTION_TRIGGER_NOT_AS_EXPECTED), full rollback
 ok   A10 row security would be off: proposal refused (ASAAS_0100_RLS_NOT_AS_EXPECTED), full rollback
+ok   A10.1 the shared write guard body differs from the homologated one: proposal refused (ASAAS_0100_SHARED_PROTECTION_NOT_AS_EXPECTED), full rollback
+ok   A10.2 the shared executor assertion would run as its owner (SECURITY DEFINER): proposal refused (ASAAS_0100_SHARED_PROTECTION_NOT_AS_EXPECTED), full rollback
+ok   A10.3 a 0098 protection trigger of store_charges is switched off: proposal refused (ASAAS_0100_PROTECTION_TRIGGER_NOT_AS_EXPECTED), full rollback
+ok   A10.4 the 0098 write guard of store_charges is limited to some events: proposal refused (ASAAS_0100_PROTECTION_TRIGGER_NOT_AS_EXPECTED), full rollback
+ok   A10.5 an unexpected extra trigger exists on store_charges: proposal refused (ASAAS_0100_UNEXPECTED_TRIGGER), full rollback
+ok   A10.6 a trigger would fire before the write guard: proposal refused (ASAAS_0100_), full rollback
+ok   A10.7 a column-level grant exists on store_charges: proposal refused (ASAAS_0100_UNEXPECTED_TABLE_PRIVILEGE), full rollback
+ok   A10.8 a non-owner role holds TRIGGER on store_charges: proposal refused (ASAAS_0100_), full rollback
+ok   A10.9 an RPC would be declared LEAKPROOF-free but not SECURITY DEFINER: proposal refused (ASAAS_0100_FUNCTION_NOT_SAFE), full rollback
+ok   A10.10 an internal function would be SECURITY DEFINER: proposal refused (ASAAS_0100_FUNCTION_NOT_SAFE), full rollback
+ok   A10.11 Production would be accepted by the event table: proposal refused (ASAAS_0100_STRUCTURE_NOT_AS_EXPECTED), full rollback
+ok   A10.12 the read-only pre-application conference is 12 of 12 true before the proposal
 ok   A11 the proposal applies in one transaction by the non-superuser owner, with every structural check passing
 ok   A12 the 26 Asaas functions of migrations 0092-0099 keep definition, owner and ACL; no existing record changed
 ok   A13 the 0099 post-application conference is still 14 of 14 true after the proposal
+ok   A13.1 the read-only post-application conference of this proposal is 16 of 16 true
+ok   A13.2 the pre-application conference no longer passes once the proposal is applied (it cannot be mistaken for the post one)
 ok   A14 a second application is refused
 ok   A15 the reversal reference restores tables, columns, constraints, triggers, functions and ACLs exactly
+ok   A15.1 the post-application conference fails after the reversal
+ok   A15.2 a charge written concurrently (uncommitted when the proposal starts) is waited for under the table lock and refuses the proposal; nothing is created
 ok   A16 the proposal applies again after the reversal
+ok   B00.1 a reversal that cannot lock the tables (a webhook is being recorded) removes nothing
+ok   B00.2 the reversal waits for the event being recorded concurrently, then sees it and refuses: the event and every structure remain
+ok   B00.3 the lock precedes the history check in the refined reversal (the previous version checked without it)
 ok   B01 the API path (authenticator switched to service_role) records an event through the RPC
 ok   B02 direct INSERT by service_role on the API path -> refused (permission denied)
 ok   B03 direct UPDATE by service_role on the API path -> refused (permission denied)
@@ -40,12 +58,22 @@ ok   B07.4 RPC 4 called by the project maintenance role (it holds EXECUTE by def
 ok   B08.4 RPC 4 called by the other maintenance role -> refused (permission denied)
 ok   B09.4 RPC 4 called by a signed-in browser role with an administrator claim -> refused (permission denied)
 ok   B10.4 RPC 4 called by the project maintenance role forging role claims -> refused (ASAAS_FINANCIAL_EXECUTOR_NOT_AUTHORIZED)
+ok   B07.5 RPC 5 called by the project maintenance role (it holds EXECUTE by default) -> refused (ASAAS_FINANCIAL_EXECUTOR_NOT_AUTHORIZED)
+ok   B08.5 RPC 5 called by the other maintenance role -> refused (permission denied)
+ok   B09.5 RPC 5 called by a signed-in browser role with an administrator claim -> refused (permission denied)
+ok   B10.5 RPC 5 called by the project maintenance role forging role claims -> refused (ASAAS_FINANCIAL_EXECUTOR_NOT_AUTHORIZED)
+ok   B07.6 RPC 6 called by the project maintenance role (it holds EXECUTE by default) -> refused (ASAAS_FINANCIAL_EXECUTOR_NOT_AUTHORIZED)
+ok   B08.6 RPC 6 called by the other maintenance role -> refused (permission denied)
+ok   B09.6 RPC 6 called by a signed-in browser role with an administrator claim -> refused (permission denied)
+ok   B10.6 RPC 6 called by the project maintenance role forging role claims -> refused (ASAAS_FINANCIAL_EXECUTOR_NOT_AUTHORIZED)
 ok   B11.1 internal function 1 called by service_role -> refused (permission denied)
 ok   B12.1 internal function 1 called by the project maintenance role changes nothing
 ok   B11.2 internal function 2 called by service_role -> refused (permission denied)
 ok   B12.2 internal function 2 called by the project maintenance role changes nothing
 ok   B11.3 internal function 3 called by service_role -> refused (permission denied)
 ok   B12.3 internal function 3 called by the project maintenance role changes nothing
+ok   B11.4 internal function 4 called by service_role -> refused (permission denied)
+ok   B12.4 internal function 4 called by the project maintenance role changes nothing
 ok   B13 TRUNCATE by the owner -> refused (ASAAS_FINANCIAL_HISTORY_IMMUTABLE)
 ok   B14 DELETE by the owner -> refused (ASAAS_FINANCIAL_EVENT_HISTORY_IMMUTABLE)
 ok   B15 identity of a stored event changed by the owner -> refused (ASAAS_FINANCIAL_EVENT_IDENTITY_IMMUTABLE)
@@ -72,27 +100,29 @@ ok   E01 a viewing only marks the charge as viewed: it is never a payment confir
 ok   E02 a second viewing changes nothing
 ok   E03 overdue is applied to an open charge
 ok   E04 cancellation of the bank slip registration is recorded as such: the charge is neither cancelled nor deleted
-ok   E05 a late payment with interest confirms the charge; the authorized amount is preserved
+ok   E05 a late payment with interest confirms the charge: authorized 150.50 preserved, paid 155.00 and net 153.01 recorded apart, no fee inferred
 ok   E06 received settles a confirmed charge
 ok   E07 late viewing, overdue and confirmation never regress a settled charge
-ok   E08 a partial refund records the returned amount and keeps the charge settled
-ok   E09 a second partial refund raises the returned total
-ok   E10 a late, smaller partial refund never lowers the returned total
-ok   E11 a partial refund without a concluded amount asks for the official state and changes nothing
+ok   E08 a partial refund notification never writes an amount by itself (not even the list it carries): it asks for the official refund list
+ok   E09 the complete simulated official list records the returned total, keeps the charge settled and closes the notification
+ok   E10 a second partial refund raises the returned total to the new complete total
+ok   E11 a smaller total (older list) never lowers the returned total
 ok   E12 refund in progress, refund denied and an update with the same terms have no financial effect
-ok   E13 a full refund ends the charge as refunded with the whole amount returned
+ok   E13 a full refund without the complete official list changes nothing: the amount is never assumed
+ok   E13.1 with the evidence, the full refund records the amount actually returned (155.00), not the original amount (150.50)
 ok   E14 nothing received late reopens a refunded charge
 ok   E15 deletion of the charge cancels it (distinct from bank slip cancellation)
 ok   E16 restoration reopens the same charge
 ok   E17 a deletion older than the applied restoration is late and does not cancel again
 ok   E18 restoration delivered before its deletion: the charge ends open, as at the provider
 ok   E19 a refund delivered before the payment waits; an unpaid charge is never refunded
-ok   E20 once the payment arrives, recovery applies the waiting refund in provider order
+ok   E20 once the payment arrives the waiting refund is re-examined at once (without waiting for its scheduled attempt) and asks for the official list
+ok   E20.1 the official state with the complete list then refunds the charge
 ok   E21 a deletion against a settled charge changes nothing and asks for the official state
-ok   E22 the simulated official state confirms the charge and closes the contradictory event without effect
+ok   E22 the simulated official state (read after the event, not deleted) confirms the charge and closes the event it clarifies
 ok   E23 even an official state is never allowed to regress a settled charge
 ok   E24 an official state with other terms, another payer or an unsupported situation is not applied
-ok   E25 a store cannot reconcile another store's charge; an unknown payment reconciles nothing
+ok   E25 a store cannot begin or apply the reconciliation of another store's charge; an unknown payment reconciles nothing
 ok   E26 the official state can advance a charge whose notifications were lost, partial refund included
 ok   E27 chargeback, undone cash receipt, split, anticipation, dunning and unknown events are kept, identifiable and without effect
 ok   E28 an event without a usable payment is kept and held
@@ -122,16 +152,101 @@ ok   I01 an account-status event is stored and reconciled by the existing functi
 ok   I02 account reconciliation does not close, ignore or touch the pending financial events
 ok   I03 financial events never enter the account-event table; account duplicates are still recognized
 ok   I04 the 0099 conference is still 14 of 14 true at the end
+ok   K01 a state read before another reconciliation began is refused as stale; the charge is untouched
+ok   K02 the current read is applied once; the same revision cannot apply a second state, and no revision applies nothing
+ok   K03 a notification applied while the official state was being read invalidates that read (it would have been older than the event)
+ok   K04 ten concurrent applications of one read: exactly one is applied
+ok   K05 an old overdue event still pending is closed by the official state read after it (settled): it is not applied
+ok   K06 old payment and refund events that contradict the official state (still pending) are neither applied nor closed as ignored: held for review
+ok   K07 a held contradictory event stays identifiable and reprocessable: reprocessing it does not settle the charge, it asks for the official state again
+ok   K08 an event created before the last official state but delivered after it does not change the charge by the normal matrix: it asks for a new read
+ok   K09 the new read closes the older event; an event received after the read began is not judged by it and stays pending
+ok   K10 that later event is then applied by normal recovery
+ok   K11 an official state without the complete refund list does not clarify a partial refund: the event is not concluded as ignored
+ok   K12 a deletion without date is not applied: the order is inconclusive and the official state is asked for
+ok   K13 deletion and restoration with the same instant: no cancellation is applied; the official state decides
+ok   K14 the official state (deleted) cancels the charge and closes both inconclusive events
+ok   K15 a restoration without date, or to a situation it cannot prove, never reopens the charge by itself
+ok   K16 older deletion and restoration arriving late, in any order, neither cancel nor reopen
+ok   K17 a payment with discount: authorized 150.50 preserved, paid 140.00 and net 138.01 recorded, no fee calculated
+ok   K18 a different amount without the original amount proving the authorized terms is held
+ok   K19 a refund total above the amount actually paid (equal to the original amount) is not accepted
+ok   K20 full refund of a discounted payment: 140.00 returned, different from the original 150.50
+ok   K21 a refund above the paid amount written by the owner -> refused (store_charges_refunded_value_check)
+ok   K22 a paid situation without the paid amount written by the owner -> refused (store_charges_paid_status_check)
+ok   K23 the paid amount rewritten by the owner -> refused (ASAAS_CHARGE_FINANCIAL_HISTORY_IMMUTABLE)
+ok   K24 the revision moved back by the owner -> refused (ASAAS_CHARGE_REVISION_INVALID)
+ok   K25 an official refund of a charge whose payment was never notified: payment and refund are projected with their evidence
+ok   K26 a valid official state completes the missing net amount although the situation does not change
+ok   K27 information already recorded is not replaced by a later read
+ok   K28 an official paid amount different from the one already proven is not applied
+ok   K29.1 complete list of 1 concluded refund(s): the returned total is 10.00, repeated reads add nothing
+ok   K29.2 complete list of 1 concluded refund(s): the returned total is 10.00, repeated reads add nothing
+ok   K29.3 complete list of 3 concluded refund(s): the returned total is 30.00, repeated reads add nothing
+ok   K29.4 complete list of 3 concluded refund(s): the returned total is 30.00, repeated reads add nothing
+ok   K29.5 complete list of 51 concluded refund(s): the returned total is 51.00, repeated reads add nothing
+ok   K30.1 an incomplete, truncated or inconsistent refund summary is never used as a total
+ok   K30.2 an incomplete, truncated or inconsistent refund summary is never used as a total
+ok   K30.3 an incomplete, truncated or inconsistent refund summary is never used as a total
+ok   K30.4 an incomplete, truncated or inconsistent refund summary is never used as a total
+ok   K30.5 an incomplete, truncated or inconsistent refund summary is never used as a total
+ok   K30.6 an incomplete, truncated or inconsistent refund summary is never used as a total
+ok   K30.7 an incomplete, truncated or inconsistent refund summary is never used as a total
+ok   K31 a full refund with a truncated list (50 of more) is not applied
+ok   K32 a cash receipt (outside bank processing) is never a bank settlement, by notification or by official state: held for review
+ok   K33.1 no billing type: the payment event is held, recoverable, with no financial effect
+ok   K33.2 no payment situation: the payment event is held, recoverable, with no financial effect
+ok   K33.3 no deletion indicator: the payment event is held, recoverable, with no financial effect
+ok   K33.4 a monetary field present but invalid: the payment event is held, recoverable, with no financial effect
+ok   K33.5 no list of invalid fields: the payment event is held, recoverable, with no financial effect
+ok   K33.6 a situation that is not the one of the event (still pending): the payment event is held, recoverable, with no financial effect
+ok   K33.7 a payment of a deleted charge: the payment event is held, recoverable, with no financial effect
+ok   K33.8 a card billing type: the payment event is held, recoverable, with no financial effect
+ok   K34 overdue, deletion, restoration, confirmation and refunds whose payment data contradict the event are held; reprocessing them changes nothing
+ok   K35 an absent optional amount (net) is not an error: the payment is settled and the net amount stays unknown
+ok   K36 a charge that is not a bank slip is outside this phase: held, by notification and by official state
+ok   K37 Production stays blocked in every RPC of the refined proposal
+ok   K38 sixty permanently pending events at the head of the queue do not block the later event: it is reached in the second bounded batch
+ok   K39 pending events wait for their scheduled attempt: an immediate new batch re-examines none of them (one attempt each, not a loop)
+ok   K40 a batch never exceeds 50 events, whatever limit is asked, even on the administrative path
+ok   K41 controlled attempts: at the thirtieth attempt the event leaves the automatic queue and is held for review, never deleted
+ok   K42 a second recovery of the same store does not wait or overlap: it answers busy
+ok   K43 store, environment and subaccount are applied before any charge lock: another store's locked charge is neither waited for nor touched
+ok   K44 the read-only post-application conference is still 16 of 16 true after every scenario
 PASS: real financial handler and router -> proposed RPCs on the localhost replica; no network, simulated official state only.
-ok   J01 the real handler and router run against the replica through the API path (authenticated storage, processing, duplicates, failure, simulated reconciliation, account events)
+ok   J01 the real handler and router run against the replica through the API path (authenticated storage, processing, duplicates, failure, simulated reconciliation with revision and refund pages, recovery, fail-safe routing, account events)
 ok   J02 no order, payment situation or payer association was written by any event
 ok   J03 every charge still carries its authorized amount, due date and currency
 ok   J04 the reversal reference refuses to run once financial history exists
 
-126 of 126 checks passed. Proposal sha256 6c6a94a27610d744aa3e9922139a0332cf14699b1b949d97ab105905018fa3d8
+218 of 218 checks passed. Proposal sha256 b8685248023acbde05eece34cc36ca1926a4bcb3eef0a5b41bf1c395dd465046
+EXIT 0
 
-# deno test --no-lock supabase/functions/asaas-webhook/
-running 11 tests from ./supabase/functions/asaas-webhook/asaasWebhook_test.ts
+== deno test financialWebhook_test.ts asaasWebhook_test.ts (sem rede, sem banco) ==
+Check financialWebhook_test.ts
+Check asaasWebhook_test.ts
+running 20 tests from ./financialWebhook_test.ts
+amounts are exact two-decimal text; excessive precision is rejected ... ok (12ms)
+the stored payload keeps no personal, card or link data; embedded refunds are a summary, never a charge total ... ok (1ms)
+refund totals: every concluded refund counts, more than 50 items included ... ok (0ms)
+refund totals: a list that is incomplete, ambiguous or invalid never yields a total ... ok (0ms)
+official refund pages: complete only when contiguous, finished and consistent with totalCount ... ok (0ms)
+an absent optional amount is null; a present but invalid amount is reported, never dropped ... ok (0ms)
+an event without a usable payment stays identifiable; one without identity is refused ... ok (0ms)
+wrong, short or missing token is refused before anything is read or stored ... ok (5ms)
+a lookup returning another account's hash does not authenticate ... ok (0ms)
+store comes from the authenticated account; the body cannot choose it ... ok (1ms)
+the event is stored before it is processed, then waiting events are recovered ... ok (1ms)
+storage failure never answers success ... ok (1ms)
+processing failure after storage answers success and leaves the event recoverable ... ok (0ms)
+duplicates: finished ones are not processed again, pending ones are retried ... ok (0ms)
+database verdicts map to answers; refusals inside the database are not success ... ok (1ms)
+reconciliation: begin, simulated official read, apply under the revision; only when the database asks ... ok (2ms)
+reconciliation of paid charges reads the whole simulated refund list; a partial list is sent as incomplete ... ok (0ms)
+recovery does not depend on a new webhook: bounded stores and batches, official reads only when asked ... ok (0ms)
+malformed bodies are refused after authentication ... ok (1ms)
+routing: account events keep the existing handler; a charge event never reaches it, even when the financial path is unavailable ... ok (2ms)
+running 11 tests from ./asaasWebhook_test.ts
 webhook: invalid token is rejected before parsing or persistence ... ok (17ms)
 webhook: duplicate event returns 200 without a second application ... ok (0ms)
 webhook: early event during pending_creation is persisted and deferred ... ok (0ms)
@@ -143,21 +258,6 @@ webhook: only POST is accepted ... ok (0ms)
 Webhook persistence failure: never acknowledge or query provider ... ok (0ms)
 Unfinished duplicate: persistence is retried and status is reconciled ... ok (0ms)
 Provider outage after persistence: safely deferred and recoverable ... ok (0ms)
-running 14 tests from ./supabase/functions/asaas-webhook/financialWebhook_test.ts
-amounts are exact two-decimal text; excessive precision is rejected ... ok (11ms)
-the stored payload keeps no personal, card or link data and sums only concluded refunds ... ok (0ms)
-an event without a usable payment stays identifiable; one without identity is refused ... ok (0ms)
-wrong, short or missing token is refused before anything is read or stored ... ok (5ms)
-a lookup returning another account's hash does not authenticate ... ok (0ms)
-store comes from the authenticated account; the body cannot choose it ... ok (0ms)
-the event is stored before it is processed, then waiting events are recovered ... ok (0ms)
-storage failure never answers success ... ok (1ms)
-processing failure after storage answers success and leaves the event recoverable ... ok (0ms)
-duplicates: finished ones are not processed again, pending ones are retried ... ok (1ms)
-database verdicts map to answers; refusals inside the database are not success ... ok (1ms)
-reconciliation uses only the simulated official state and only when the database asks for it ... ok (1ms)
-malformed bodies are refused after authentication ... ok (0ms)
-routing: account events and the disabled state keep the existing account handler untouched ... ok (1ms)
 
-ok | 25 passed | 0 failed (149ms)
+ok | 31 passed | 0 failed (517ms)
 

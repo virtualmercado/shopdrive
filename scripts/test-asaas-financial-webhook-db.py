@@ -321,7 +321,7 @@ def main():
            "C07 a store's event carrying another store's payment is held; the other store's charge is untouched", out)
     record(js(svc(f"SELECT public.process_asaas_financial_webhook_event('{STORE2}','{out['row']}');"))['state'] == 'not_found', "C08 a store cannot process another store's stored event")
     a = rec('PAYMENT_BANK_SLIP_VIEWED', pay(c1), evid='evt_shared&1')
-    b = rec('PAYMENT_RECEIVED', pay(c20, customer=CUS2), evid='evt_shared&1', store=STORE2, token=H2, account=PACC2)
+    b = rec('PAYMENT_RECEIVED', pay(c20, customer=CUS2, status='RECEIVED'), evid='evt_shared&1', store=STORE2, token=H2, account=PACC2)
     record(a['state'] == b['state'] == 'recorded' and a['eventRowId'] != b['eventRowId'], 'C09 the same event identifier under two subaccounts is two events: no collision, no reuse', (a, b))
     out = proc(b['eventRowId'], STORE2)
     record(out['state'] == 'processed' and st(c20) == 'settled' and st(c1) == 'pending', 'C10 each subaccount event reaches only its own charge', out)
@@ -551,8 +551,10 @@ def main():
     record(b['state'] == 'reconciled' and st(c33, 'status, coalesce(paid_value::text, $$none$$)') == 'pending|none'
            and ev(old_paid['eventRowId']) == 'held|CONTRADICTS_PROVIDER_STATE' and ev(old_refund['eventRowId']) == 'held|CONTRADICTS_PROVIDER_STATE',
            'K06 old payment and refund events that contradict the official state (still pending) are neither applied nor closed as ignored: held for review', (b, ev(old_paid['eventRowId'])))
-    record(recover(held=True)['changed'] == 0 and st(c33) == 'pending' and ev(old_paid['eventRowId']) == 'held|CONTRADICTS_PROVIDER_STATE' and proc(old_paid['eventRowId'])['state'] in ('processed', 'held', 'reconciliation_required'),
-           'K07 the held contradictory events stay identifiable and reprocessable; recovery of held events alone does not settle the charge')
+    again = proc(old_paid['eventRowId'])
+    record(again['state'] == 'reconciliation_required' and st(c33, 'status, coalesce(paid_value::text, $$none$$)') == 'pending|none' and ev(old_paid['eventRowId']) == 'received|RECONCILIATION_REQUIRED'
+           and ev(old_refund['eventRowId']) == 'held|CONTRADICTS_PROVIDER_STATE',
+           'K07 a held contradictory event stays identifiable and reprocessable: reprocessing it does not settle the charge, it asks for the official state again', again)
     c34 = charge(34)
     snap(c34, pay(c34, status='PENDING'))
     late_old = send('PAYMENT_DELETED', pay(c34, deleted=True), created=OLD_T)
@@ -561,7 +563,7 @@ def main():
     t = begin(c34)
     during = rec('PAYMENT_OVERDUE', pay(c34, status='OVERDUE'), created=NEW_T)
     b = apply_snap(c34, pay(c34, status='PENDING'), t['revision'])
-    record(b['state'] == 'reconciled' and b['events'] == 1 and ev(late_old['row']) == 'ignored|SUPERSEDED_BY_PROVIDER_STATE' and ev(during['eventRowId']) == 'received|' and st(c34) == 'pending',
+    record(b['state'] == 'reconciled' and b['events'] == 1 and ev(late_old['row']) == 'ignored|SUPERSEDED_BY_PROVIDER_STATE' and ev(during['eventRowId']) == 'received' and st(c34) == 'pending',
            'K09 the new read closes the older event; an event received after the read began is not judged by it and stays pending', (b, ev(during['eventRowId'])))
     after = recover(force=False)
     record(st(c34) == 'overdue' and ev(during['eventRowId']) == 'processed|APPLIED', 'K10 that later event is then applied by normal recovery', after)
@@ -669,8 +671,9 @@ def main():
     good = rec('PAYMENT_BANK_SLIP_VIEWED', pay(c50, customer=CUS2), created=NEW_T, store=STORE2, token=H2, account=PACC2)
     listed = js(svc("SELECT public.list_asaas_financial_recovery_stores(10);"))
     r1 = recover(STORE2, force=False)
+    mid_state = st(c50)
     r2 = recover(STORE2, force=False)
-    record(STORE2 in listed['stores'] and r1['examined'] == 50 and r1['finished'] == 0 and st(c50) == 'pending' and r2['examined'] >= 11 and st(c50) == 'viewed' and ev(good['eventRowId']) == 'processed|APPLIED',
+    record(STORE2 in listed['stores'] and r1['examined'] == 50 and r1['finished'] == 0 and mid_state == 'pending' and r2['examined'] >= 11 and st(c50) == 'viewed' and ev(good['eventRowId']) == 'processed|APPLIED',
            'K38 sixty permanently pending events at the head of the queue do not block the later event: it is reached in the second bounded batch', (r1, r2))
     r3 = recover(STORE2, force=False)
     sched = su(f"SELECT concat_ws('|', count(*), bool_and(next_attempt_at > now()), max(attempts)) FROM {T} WHERE event_id LIKE 'evt_blocked&%';")
@@ -679,9 +682,9 @@ def main():
     record(js(svc(f"SELECT public.recover_asaas_financial_webhook_events('{STORE2}', 100000, false, true);"))['examined'] == 50 and recover(STORE2, limit=1)['examined'] == 1,
            'K40 a batch never exceeds 50 events, whatever limit is asked, even on the administrative path')
     fixture(f"UPDATE {T} SET attempts = 29 WHERE event_id = 'evt_blocked&0';")
-    for _ in range(3): recover(STORE2)
+    exhausted = proc(su(f"SELECT id FROM {T} WHERE event_id = 'evt_blocked&0';"), STORE2)
     record(ev(su(f"SELECT id FROM {T} WHERE event_id = 'evt_blocked&0';"), 'processing_status, outcome_code, attempts, coalesce(next_attempt_at::text, $$none$$)') == 'held|ATTEMPTS_EXHAUSTED|30|none'
-           and count("event_id = 'evt_blocked&0'") == 1,
+           and count("event_id = 'evt_blocked&0'") == 1 and exhausted['state'] == 'held',
            'K41 controlled attempts: at the thirtieth attempt the event leaves the automatic queue and is held for review, never deleted')
     locker = bg(h.url('nobody'), f"BEGIN; SELECT pg_advisory_xact_lock(hashtextextended('asaas_financial_recovery:{STORE2}', 0)); SELECT pg_sleep(2.5); COMMIT;")
     time.sleep(1)
