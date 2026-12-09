@@ -1,0 +1,1 @@
+- Unpublished Edge Function changes are staged under `docs/` and tested in a temporary copy (`scripts/test-asaas-financial-routing.sh`), never edited in `supabase/functions/`. Why: any edit there deploys automatically.
