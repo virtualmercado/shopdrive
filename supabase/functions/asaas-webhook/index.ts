@@ -1,6 +1,8 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { corsHeaders } from "npm:@supabase/supabase-js@2/cors";
-import { handleAsaasWebhook, type AsaasWebhookDeps } from "./webhook.ts";
+import { type AsaasWebhookDeps } from "./webhook.ts";
+import { routeAsaasWebhook } from "./financialWebhook.ts";
+import { createFinancialWebhookDeps } from "./financialWiring.ts";
 import { createAsaasEventReconciler } from "../_shared/asaasAccountReconciliation.ts";
 
 const json = (body: unknown, status: number) =>
@@ -41,7 +43,9 @@ Deno.serve(async (req) => {
   };
 
   try {
-    const result = await handleAsaasWebhook(req, deps);
+    // PAYMENT_* never reaches the account handler; with the financial path closed (default) it is refused with 503.
+    const financial = createFinancialWebhookDeps(admin, (name) => Deno.env.get(name), fetch);
+    const result = await routeAsaasWebhook(req, { account: deps, financial });
     return json(result.body, result.status);
   } catch {
     console.error("[ASAAS_ACCOUNT_WEBHOOK_FAILED]");
