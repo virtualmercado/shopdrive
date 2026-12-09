@@ -701,6 +701,13 @@
       "when": 1796611463941,
       "tag": "0099_asaas_hardening_phases1_52",
       "breakpoints": true
+    },
+    {
+      "idx": 100,
+      "version": "7",
+      "when": 1796788441895,
+      "tag": "0100_asaas_phase62_financial_webhooks",
+      "breakpoints": true
     }
   ]
 }

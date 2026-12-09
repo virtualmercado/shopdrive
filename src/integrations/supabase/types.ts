@@ -394,6 +394,94 @@ export type Database = {
           },
         ]
       }
+      asaas_financial_webhook_events: {
+        Row: {
+          asaas_account_id: string
+          attempts: number
+          charge_id: string | null
+          conflict_count: number
+          environment: string
+          event_created_at: string | null
+          event_id: string
+          event_type: string
+          id: string
+          last_conflict_at: string | null
+          next_attempt_at: string | null
+          outcome_code: string | null
+          payload_hash: string
+          payload_sanitized: NonNullable<Json>
+          payment_id: string | null
+          processed_at: string | null
+          processing_status: string
+          provider: string
+          received_at: string
+          store_asaas_account_id: string
+          store_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          asaas_account_id: string
+          attempts?: number
+          charge_id?: string | null
+          conflict_count?: number
+          environment: string
+          event_created_at?: string | null
+          event_id: string
+          event_type: string
+          id?: string
+          last_conflict_at?: string | null
+          next_attempt_at?: string | null
+          outcome_code?: string | null
+          payload_hash: string
+          payload_sanitized: NonNullable<Json>
+          payment_id?: string | null
+          processed_at?: string | null
+          processing_status?: string
+          provider?: string
+          received_at?: string
+          store_asaas_account_id: string
+          store_id: string
+        }
+        Update: {
+          asaas_account_id?: string
+          attempts?: number
+          charge_id?: string | null
+          conflict_count?: number
+          environment?: string
+          event_created_at?: string | null
+          event_id?: string
+          event_type?: string
+          id?: string
+          last_conflict_at?: string | null
+          next_attempt_at?: string | null
+          outcome_code?: string | null
+          payload_hash?: string
+          payload_sanitized?: NonNullable<Json>
+          payment_id?: string | null
+          processed_at?: string | null
+          processing_status?: string
+          provider?: string
+          received_at?: string
+          store_asaas_account_id?: string
+          store_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "asaas_financial_webhook_events_account_tenant_fkey"
+            columns: ["store_asaas_account_id", "store_id", "environment"]
+            isOneToOne: false
+            referencedRelation: "store_asaas_accounts"
+            referencedColumns: ["id", "store_id", "environment"]
+          },
+          {
+            foreignKeyName: "asaas_financial_webhook_events_charge_id_fkey"
+            columns: ["charge_id"]
+            isOneToOne: false
+            referencedRelation: "store_charges"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       asaas_order_payer_associations: {
         Row: {
           authorized_by: string
@@ -7129,6 +7217,7 @@ export type Database = {
         Row: {
           asaas_payment_id: string | null
           attempt_token: string | null
+          bank_slip_cancelled_at: string | null
           bank_slip_url: string | null
           bar_code: string | null
           billing_type: string
@@ -7150,8 +7239,15 @@ export type Database = {
           order_id: string
           original_due_date: string
           original_value: number
+          paid_value: number | null
           provider: string
+          provider_removal_event_at: string | null
+          provider_state_at: string | null
+          provider_state_revision: number
           provider_status: string | null
+          reconciliation_ticket_at: string | null
+          refunded_at: string | null
+          refunded_value: number | null
           reservation_state: string
           reserved_by: string
           send_started_at: string | null
@@ -7168,6 +7264,7 @@ export type Database = {
         Insert: {
           asaas_payment_id?: string | null
           attempt_token?: string | null
+          bank_slip_cancelled_at?: string | null
           bank_slip_url?: string | null
           bar_code?: string | null
           billing_type: string
@@ -7189,8 +7286,15 @@ export type Database = {
           order_id: string
           original_due_date: string
           original_value: number
+          paid_value?: number | null
           provider?: string
+          provider_removal_event_at?: string | null
+          provider_state_at?: string | null
+          provider_state_revision?: number
           provider_status?: string | null
+          reconciliation_ticket_at?: string | null
+          refunded_at?: string | null
+          refunded_value?: number | null
           reservation_state?: string
           reserved_by: string
           send_started_at?: string | null
@@ -7206,6 +7310,7 @@ export type Database = {
         Update: {
           asaas_payment_id?: string | null
           attempt_token?: string | null
+          bank_slip_cancelled_at?: string | null
           bank_slip_url?: string | null
           bar_code?: string | null
           billing_type?: string
@@ -7227,8 +7332,15 @@ export type Database = {
           order_id?: string
           original_due_date?: string
           original_value?: number
+          paid_value?: number | null
           provider?: string
+          provider_removal_event_at?: string | null
+          provider_state_at?: string | null
+          provider_state_revision?: number
           provider_status?: string | null
+          reconciliation_ticket_at?: string | null
+          refunded_at?: string | null
+          refunded_value?: number | null
           reservation_state?: string
           reserved_by?: string
           send_started_at?: string | null
@@ -9750,6 +9862,16 @@ export type Database = {
         Args: { p_merchant_id: string }
         Returns: string
       }
+      _apply_asaas_financial_event: { Args: { p_event: string }; Returns: Json }
+      _asaas_charge_payload_verdict: {
+        Args: { p_charge_id: string; p_payment: Json }
+        Returns: string
+      }
+      _asaas_charge_transition_allowed: {
+        Args: { p_new: string; p_old: string }
+        Returns: boolean
+      }
+      _asaas_date: { Args: { p_value: string }; Returns: string }
       _asaas_derive_account_status: {
         Args: {
           p_bank: string
@@ -9759,6 +9881,15 @@ export type Database = {
         }
         Returns: string
       }
+      _asaas_event_status_verdict: {
+        Args: { p_kind: string; p_payment: Json }
+        Returns: string
+      }
+      _asaas_financial_event_kind: {
+        Args: { p_event_type: string }
+        Returns: string
+      }
+      _asaas_money: { Args: { p_value: string }; Returns: number }
       _assert_asaas_admin_executor: {
         Args: Record<PropertyKey, never>
         Returns: undefined
@@ -9911,6 +10042,16 @@ export type Database = {
         Args: { p_campaign_id: string }
         Returns: undefined
       }
+      _finish_asaas_financial_event: {
+        Args: {
+          p_changed: boolean
+          p_charge: string
+          p_event: string
+          p_outcome: string
+          p_status: string
+        }
+        Returns: Json
+      }
       _lock_asaas_customer_scope: {
         Args: {
           p_account_id: string
@@ -9927,6 +10068,14 @@ export type Database = {
       }
       _marca_creation_account: { Args: { p_actor: string }; Returns: string }
       _marca_creation_user: { Args: { p_request_id: string }; Returns: string }
+      _process_asaas_financial_event: {
+        Args: { p_charge: string; p_event: string; p_refunds_complete: boolean }
+        Returns: Json
+      }
+      _settle_asaas_financial_event_by_snapshot: {
+        Args: { p_charge: string; p_event: string; p_refunds_complete: boolean }
+        Returns: Json
+      }
       _subscription_regularization_terms: {
         Args: { p_user_id: string }
         Returns: Json
@@ -10255,6 +10404,15 @@ export type Database = {
         }
         Returns: Json
       }
+      apply_asaas_charge_provider_snapshot: {
+        Args: {
+          p_expected_revision: number
+          p_payment_id: string
+          p_snapshot: Json
+          p_store_id: string
+        }
+        Returns: Json
+      }
       apply_checkout_payment_result: {
         Args: { p_order_id: string }
         Returns: Json
@@ -10346,6 +10504,10 @@ export type Database = {
       }
       backfill_store_onboarding_states: {
         Args: { p_limit?: number }
+        Returns: Json
+      }
+      begin_asaas_charge_reconciliation: {
+        Args: { p_payment_id: string; p_store_id: string }
         Returns: Json
       }
       begin_asaas_subaccount_creation:
@@ -11016,6 +11178,10 @@ export type Database = {
         Args: { p_profile_id: string; p_template_id: string }
         Returns: boolean
       }
+      list_asaas_financial_recovery_stores: {
+        Args: { p_limit: number }
+        Returns: Json
+      }
       log_audit_event: {
         Args: {
           p_action: string
@@ -11089,6 +11255,10 @@ export type Database = {
         Args: { p_display_name?: string }
         Returns: Json
       }
+      process_asaas_financial_webhook_event: {
+        Args: { p_event_row_id: string; p_store_id: string }
+        Returns: Json
+      }
       process_marca_scheduled_upgrades: {
         Args: Record<PropertyKey, never>
         Returns: Json
@@ -11150,6 +11320,20 @@ export type Database = {
         }
         Returns: boolean
       }
+      record_asaas_financial_webhook_event: {
+        Args: {
+          p_account_id: string
+          p_event_created_at: string
+          p_event_id: string
+          p_event_type: string
+          p_payload: Json
+          p_payload_hash: string
+          p_payment_id: string
+          p_store_id: string
+          p_webhook_token_hash: string
+        }
+        Returns: Json
+      }
       record_brand_network_report_provider_id: {
         Args: { p_provider_id: string; p_queue_id: string }
         Returns: undefined
@@ -11179,6 +11363,15 @@ export type Database = {
       }
       record_subscription_regularization_charge: {
         Args: { p_regularization_id: string; p_resource: Json }
+        Returns: Json
+      }
+      recover_asaas_financial_webhook_events: {
+        Args: {
+          p_ignore_schedule: boolean
+          p_include_held: boolean
+          p_limit: number
+          p_store_id: string
+        }
         Returns: Json
       }
       regenerate_custom_domain_challenge: {
