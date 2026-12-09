@@ -57,7 +57,7 @@ Desenvolvimento exclusivamente local e simulado. Nada foi aplicado ao banco real
 - Rollback: as duas tabelas são bloqueadas **antes** da conferência de histórico. Nenhuma reversão é automática.
 
 ## Conferências externas
-- Prévia (12 linhas) e posterior (16 linhas), um único SELECT cada, somente leitura.
+- Prévia (12 linhas) e posterior (17 linhas desde o ajuste final de 09/12/2026), um único SELECT cada, somente leitura.
 - A conferência prévia foi executada no banco real pelo mecanismo somente leitura em 08/12/2026: **12 de 12 verdadeiras**. Estado lido, sem alteração: 1 subconta Sandbox, 1 pagador, 0 cobranças, 0 associações, 4 eventos cadastrais, 0 autorizações disponíveis.
 
 ## Testes (réplica local descartável e simulações)
@@ -77,3 +77,24 @@ Desenvolvimento exclusivamente local e simulado. Nada foi aplicado ao banco real
 - Um evento retido na 30ª tentativa perde o motivo anterior no registro (fica `ATTEMPTS_EXHAUSTED`); eventos que aguardam o vínculo da cobrança dependem da agenda (até 6 h) ou do caminho administrativo.
 - Não há tela nem alerta para eventos retidos; a leitura real do estado oficial e da lista de estornos não está ligada; nenhum job de recuperação está agendado.
 - Taxas não são registradas nesta fase.
+
+## Ajuste pontual final (09/12/2026) - `_settle_asaas_financial_event_by_snapshot`
+Única alteração do SQL: o corpo e o comentário dessa função. Assinatura, privilégios, demais funções, tabelas, gatilhos, rollback e conferência prévia inalterados. A versão anterior (SHA `b8685248...5046`) está preservada em `docs/asaas-phase62-migration-0100-proposal-v2.sql` e está substituída.
+
+Regras de encerramento de um evento pendente anterior à consulta oficial (a função nunca escreve valor nem situação na cobrança):
+- `PAYMENT_CONFIRMED`: encerrado só com pagamento registrado e o mesmo valor pago; valor pago diferente ou cobrança não paga: retido (`CONTRADICTS_PROVIDER_STATE`).
+- `PAYMENT_RECEIVED`: encerrado só com liquidação registrada (situação liquidada, ou estornada com liquidação registrada antes). Estado oficial apenas confirmado: o evento continua pendente (`RECONCILIATION_REQUIRED`).
+- `PAYMENT_PARTIALLY_REFUNDED`: encerrado só com a lista oficial completa nesta consulta **e** total devolvido registrado, menor que o valor pago e não inferior ao total que a própria notificação declara (esse total só impede o encerramento; nunca é gravado). Lista completa sem valor devolvido, lista ausente, ou tudo devolvido sem estorno integral declarado: continua pendente.
+- `PAYMENT_REFUNDED`: encerrado só com cobrança estornada e total devolvido igual ao valor efetivamente pago. Estornada com total menor: retido (`REFUND_EVIDENCE_INCONSISTENT`), também para o estorno parcial pendente. Estado oficial sem estorno: retido, como antes.
+
+Arquivos:
+- Migration definitiva `docs/asaas-phase62-migration-0100-proposal.sql`: SHA-256 `90d909805bfe35e6a1b91323fe8e0329c7ba0f8033259b37bfca0181aac3f41d`.
+- Conferência posterior `docs/asaas-phase62-0100-post-conference.sql`: SHA-256 `909ce95f70b6f40a2aa3b549aa45d515a8821bd66c97c9bf0f18f22bf8cd1751`. Passa a exigir 17 linhas; a nova Q17 confere o corpo definitivo da função (md5 `1c78d0a197a9b6055280a7129db456d1`).
+- Rollback e conferência prévia: inalterados (mesmos SHA).
+
+Testes (réplica local descartável, dados sintéticos): `scripts/test-asaas-financial-settle-db.py`, **21 de 21** (S00-S19). A suíte existente `scripts/test-asaas-financial-webhook-db.py`, cujos cenários de reconciliação passam por essa função e que roda como um bloco único, continua em **218 de 218**. Testes Deno e build não foram repetidos (não tocados).
+
+Limites conhecidos, fora da função ajustada e não alterados:
+- `apply_asaas_charge_provider_snapshot` ainda projeta a cobrança como estornada quando o estado oficial declara estorno integral com total devolvido menor que o valor pago; o ajuste apenas impede o encerramento dos eventos nesse caso.
+- Um evento retido, se reprocessado manualmente pela matriz normal, é avaliado por ela, não por esta função.
+- Um segundo estorno parcial cuja notificação não declara total é encerrado quando a lista oficial completa já comprova um total devolvido anterior.

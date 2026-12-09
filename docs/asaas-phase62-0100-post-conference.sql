@@ -1,6 +1,6 @@
 -- ASAAS FASE 6.2 - MIGRATION 0100 REFINADA - CONFERENCIA EXTERNA POSTERIOR A APLICACAO. Somente leitura (um unico SELECT).
 -- Executar pelo mecanismo de consulta somente leitura imediatamente depois de aplicar a migration.
--- Resultado exigido: 16 linhas, todas ok = true. Qualquer false: manter tudo operacionalmente bloqueado, nao ligar o
+-- Resultado exigido: 17 linhas, todas ok = true. Qualquer false: manter tudo operacionalmente bloqueado, nao ligar o
 -- roteamento financeiro e apresentar a estrategia de correcao. Nenhuma reversao e automatica.
 WITH owner AS (SELECT relowner AS oid FROM pg_class WHERE oid = 'public.store_charges'::regclass),
 t AS (SELECT unnest(ARRAY['public.store_charges','public.asaas_financial_webhook_events']::regclass[]) AS rel),
@@ -104,5 +104,7 @@ SELECT c.id, c.ok FROM (VALUES
         AND NOT EXISTS (SELECT 1 FROM public.asaas_financial_webhook_events WHERE environment <> 'sandbox'))),
   ('Q16 caminho operacional: authenticator (login, nao superusuario) pode assumir service_role (nao superusuario)',
     (SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'service_role' AND NOT rolsuper)
-        AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticator' AND rolcanlogin AND NOT rolsuper) AND pg_has_role('authenticator', 'service_role', 'SET')))
+        AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticator' AND rolcanlogin AND NOT rolsuper) AND pg_has_role('authenticator', 'service_role', 'SET'))),
+  ('Q17 a funcao de encerramento por estado oficial tem o corpo definitivo (recebimento exige liquidacao; estorno exige valor devolvido coerente)',
+    (SELECT md5(p.prosrc) = '1c78d0a197a9b6055280a7129db456d1' FROM pg_proc p WHERE p.oid = to_regprocedure('public._settle_asaas_financial_event_by_snapshot(uuid,uuid,boolean)')))
 ) c(id, ok) ORDER BY c.id;

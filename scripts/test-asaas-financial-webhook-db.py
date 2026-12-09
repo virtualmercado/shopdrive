@@ -212,7 +212,7 @@ def main():
     rc, bad, n, err = h.conference(h.POST)
     record(rc == 0 and n == 14 and not bad, 'A13 the 0099 post-application conference is still 14 of 14 true after the proposal', (bad, err))
     rc, bad, n, err = h.conference(POST)
-    record(rc == 0 and n == 16 and not bad, 'A13.1 the read-only post-application conference of this proposal is 16 of 16 true', (bad, n, err[-300:]))
+    record(rc == 0 and n == 17 and not bad, 'A13.1 the read-only post-application conference of this proposal is 17 of 17 true', (bad, n, err[-300:]))
     rc, bad, n, err = h.conference(PRE)
     record(rc == 0 and bad, 'A13.2 the pre-application conference no longer passes once the proposal is applied (it cannot be mistaken for the post one)', (bad, n))
     p = h.runtext(PG, text)
@@ -702,7 +702,7 @@ def main():
     record(out['state'] == 'held' and out['outcome'] == 'CROSS_TENANT_PAYMENT' and quick < 2 and st(c50) == 'viewed',
            "K43 store, environment and subaccount are applied before any charge lock: another store's locked charge is neither waited for nor touched", (out, quick))
     rc, bad, n, err = h.conference(POST)
-    record(rc == 0 and n == 16 and not bad, 'K44 the read-only post-application conference is still 16 of 16 true after every scenario', (bad, n, err[-200:]))
+    record(rc == 0 and n == 17 and not bad, 'K44 the read-only post-application conference is still 17 of 17 true after every scenario', (bad, n, err[-200:]))
 
     # ---------------- J. The real handler against the replica; scope preserved ----------------
     c14, c15, c16 = charge(14), charge(15, status='settled'), charge(16, status='settled')

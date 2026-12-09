@@ -1,4 +1,3 @@
-== scripts/test-asaas-financial-webhook-db.py (PostgreSQL descartavel local, dados sinteticos) ==
 ok   A01 no nominal reference to the platform-managed roles, comments included
 ok   A02 every GRANT and REVOKE addresses only PUBLIC, anon, authenticated or service_role
 ok   A03 no transaction control, role or owner change, drop, replace or data statement; orders, gateways and account events are not referenced
@@ -24,7 +23,7 @@ ok   A10.12 the read-only pre-application conference is 12 of 12 true before the
 ok   A11 the proposal applies in one transaction by the non-superuser owner, with every structural check passing
 ok   A12 the 26 Asaas functions of migrations 0092-0099 keep definition, owner and ACL; no existing record changed
 ok   A13 the 0099 post-application conference is still 14 of 14 true after the proposal
-ok   A13.1 the read-only post-application conference of this proposal is 16 of 16 true
+ok   A13.1 the read-only post-application conference of this proposal is 17 of 17 true
 ok   A13.2 the pre-application conference no longer passes once the proposal is applied (it cannot be mistaken for the post one)
 ok   A14 a second application is refused
 ok   A15 the reversal reference restores tables, columns, constraints, triggers, functions and ACLs exactly
@@ -212,52 +211,38 @@ ok   K40 a batch never exceeds 50 events, whatever limit is asked, even on the a
 ok   K41 controlled attempts: at the thirtieth attempt the event leaves the automatic queue and is held for review, never deleted
 ok   K42 a second recovery of the same store does not wait or overlap: it answers busy
 ok   K43 store, environment and subaccount are applied before any charge lock: another store's locked charge is neither waited for nor touched
-ok   K44 the read-only post-application conference is still 16 of 16 true after every scenario
+ok   K44 the read-only post-application conference is still 17 of 17 true after every scenario
 PASS: real financial handler and router -> proposed RPCs on the localhost replica; no network, simulated official state only.
 ok   J01 the real handler and router run against the replica through the API path (authenticated storage, processing, duplicates, failure, simulated reconciliation with revision and refund pages, recovery, fail-safe routing, account events)
 ok   J02 no order, payment situation or payer association was written by any event
 ok   J03 every charge still carries its authorized amount, due date and currency
 ok   J04 the reversal reference refuses to run once financial history exists
 
-218 of 218 checks passed. Proposal sha256 b8685248023acbde05eece34cc36ca1926a4bcb3eef0a5b41bf1c395dd465046
-EXIT 0
+218 of 218 checks passed. Proposal sha256 90d909805bfe35e6a1b91323fe8e0329c7ba0f8033259b37bfca0181aac3f41d
 
-== deno test financialWebhook_test.ts asaasWebhook_test.ts (sem rede, sem banco) ==
-Check financialWebhook_test.ts
-Check asaasWebhook_test.ts
-running 20 tests from ./financialWebhook_test.ts
-amounts are exact two-decimal text; excessive precision is rejected ... ok (12ms)
-the stored payload keeps no personal, card or link data; embedded refunds are a summary, never a charge total ... ok (1ms)
-refund totals: every concluded refund counts, more than 50 items included ... ok (0ms)
-refund totals: a list that is incomplete, ambiguous or invalid never yields a total ... ok (0ms)
-official refund pages: complete only when contiguous, finished and consistent with totalCount ... ok (0ms)
-an absent optional amount is null; a present but invalid amount is reported, never dropped ... ok (0ms)
-an event without a usable payment stays identifiable; one without identity is refused ... ok (0ms)
-wrong, short or missing token is refused before anything is read or stored ... ok (5ms)
-a lookup returning another account's hash does not authenticate ... ok (0ms)
-store comes from the authenticated account; the body cannot choose it ... ok (1ms)
-the event is stored before it is processed, then waiting events are recovered ... ok (1ms)
-storage failure never answers success ... ok (1ms)
-processing failure after storage answers success and leaves the event recoverable ... ok (0ms)
-duplicates: finished ones are not processed again, pending ones are retried ... ok (0ms)
-database verdicts map to answers; refusals inside the database are not success ... ok (1ms)
-reconciliation: begin, simulated official read, apply under the revision; only when the database asks ... ok (2ms)
-reconciliation of paid charges reads the whole simulated refund list; a partial list is sent as incomplete ... ok (0ms)
-recovery does not depend on a new webhook: bounded stores and batches, official reads only when asked ... ok (0ms)
-malformed bodies are refused after authentication ... ok (1ms)
-routing: account events keep the existing handler; a charge event never reaches it, even when the financial path is unavailable ... ok (2ms)
-running 11 tests from ./asaasWebhook_test.ts
-webhook: invalid token is rejected before parsing or persistence ... ok (17ms)
-webhook: duplicate event returns 200 without a second application ... ok (0ms)
-webhook: early event during pending_creation is persisted and deferred ... ok (0ms)
-webhook: APPROVED and REJECTED statuses reach the atomic application ... ok (0ms)
-webhook: sanitized payload excludes keys, documents, addresses and unknown fields ... ok (0ms)
-webhook: future fields and future account event names do not break parsing ... ok (0ms)
-webhook: account-status event requires accountStatus and account.id ... ok (0ms)
-webhook: only POST is accepted ... ok (0ms)
-Webhook persistence failure: never acknowledge or query provider ... ok (0ms)
-Unfinished duplicate: persistence is retried and status is reconciled ... ok (0ms)
-Provider outage after persistence: safely deferred and recoverable ... ok (0ms)
 
-ok | 31 passed | 0 failed (517ms)
+===== Focused checks of the final adjustment (scripts/test-asaas-financial-settle-db.py) =====
+ok   S00 the definitive proposal applies in one transaction with every structural check passing
+ok   S00.1 the updated read-only post-application conference is 17 of 17 true
+settle body md5 1c78d0a197a9b6055280a7129db456d1
+ok   S01 PAYMENT_RECEIVED is NOT closed by an official state that is only confirmed: the charge is confirmed (not settled) and the event stays pending
+ok   S02 that event stays recoverable: recovery asks for the official state again and never settles the charge by itself
+ok   S03 once the official state shows the settlement, the same event is closed
+ok   S04 PAYMENT_CONFIRMED is closed by an official confirmed state with the same paid amount
+ok   S05 PAYMENT_RECEIVED declaring another paid amount (155.00) than the official one (150.50) is not closed: held, paid amount untouched
+ok   S06 PAYMENT_RECEIVED against an official state still pending stays held as before; no payment is written
+ok   S07 a charge refunded straight from confirmed never proves a settlement: PAYMENT_RECEIVED stays pending
+ok   S08 a refund projected through a recorded settlement closes PAYMENT_RECEIVED
+ok   S09 PAYMENT_PARTIALLY_REFUNDED is NOT closed by a complete official list without any returned amount: event pending, charge untouched
+ok   S10 without the complete official list it also stays pending
+ok   S11 the complete list with a returned amount (10.00 of 150.50) closes it; the charge stays settled
+ok   S12 a notification declaring 30.00 returned is not closed while the official list proves only 10.00; 30.00 is never written
+ok   S13 it is closed when the official list reaches that amount
+ok   S14 everything returned while the official state does not declare the full refund: the partial refund stays pending
+ok   S15 a partial refund against an unpaid official state stays held as before
+ok   S16 a declared full refund with only 100.00 of 150.50 returned is not closed: both refund events are held, no amount is assumed
+ok   S17 a full refund without the complete official list changes nothing and closes nothing
+ok   S18 the full refund with the amount actually returned equal to the paid amount closes the full and the earlier partial refund events
+ok   S19 a full refund the official state does not declare stays held as before
 
+21 of 21 checks passed. Proposal sha256 90d909805bfe35e6a1b91323fe8e0329c7ba0f8033259b37bfca0181aac3f41d
