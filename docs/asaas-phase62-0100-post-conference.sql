@@ -106,5 +106,9 @@ SELECT c.id, c.ok FROM (VALUES
     (SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'service_role' AND NOT rolsuper)
         AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticator' AND rolcanlogin AND NOT rolsuper) AND pg_has_role('authenticator', 'service_role', 'SET'))),
   ('Q17 a funcao de encerramento por estado oficial tem o corpo definitivo (recebimento exige liquidacao; estorno exige valor devolvido coerente)',
-    (SELECT md5(p.prosrc) = '1c78d0a197a9b6055280a7129db456d1' FROM pg_proc p WHERE p.oid = to_regprocedure('public._settle_asaas_financial_event_by_snapshot(uuid,uuid,boolean)')))
+    (SELECT md5(p.prosrc) = 'b1f35d0e763e31393479381bd876688d' FROM pg_proc p WHERE p.oid = to_regprocedure('public._settle_asaas_financial_event_by_snapshot(uuid,uuid,boolean)'))),
+  ('Q18 a aplicacao do estado oficial tem o corpo definitivo (estorno integral exige devolucao integral do valor pago; liquidacao nunca presumida)',
+    (SELECT md5(p.prosrc) = '10935c8251a83b9a044909ad1587b3cb' FROM pg_proc p WHERE p.oid = to_regprocedure('public.apply_asaas_charge_provider_snapshot(uuid,text,jsonb,bigint)'))),
+  ('Q19 a matriz de eventos tem o corpo definitivo (evento ja coberto por consulta oficial segue as exigencias da reconciliacao, inclusive no reprocessamento manual)',
+    (SELECT md5(p.prosrc) = '8844429e2ed62cc084e716d977ef1865' FROM pg_proc p WHERE p.oid = to_regprocedure('public._apply_asaas_financial_event(uuid)')))
 ) c(id, ok) ORDER BY c.id;

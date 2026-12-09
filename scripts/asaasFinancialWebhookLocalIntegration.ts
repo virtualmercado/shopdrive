@@ -128,7 +128,9 @@ const again = event("PAYMENT_PARTIALLY_REFUNDED", payment(PAY_C, CHARGE_C, { sta
 assertEquals((await handleAsaasFinancialWebhook(request(again), deps())).body, { received: true, reconciled: true });
 assertEquals(await refundC(), "settled|60.00");
 refundPages = () => ({ object: "list", hasMore: false, totalCount: 70, limit: 100, offset: 0, data: sixty.slice(0, 50) });
-const truncated = event("PAYMENT_PARTIALLY_REFUNDED", payment(PAY_C, CHARGE_C, { status: "RECEIVED" }));
+// A notification that declares no returned total is not proven by the total of earlier refunds: it stays pending.
+assertEquals(await sql(`SELECT concat_ws('|', processing_status, outcome_code) FROM ${T} WHERE event_id=${q(again.id)};`), "received|RECONCILIATION_REQUIRED");
+const truncated = event("PAYMENT_PARTIALLY_REFUNDED", payment(PAY_C, CHARGE_C, { status: "RECEIVED", refunds: sixty.slice(0, 50) }));
 assertEquals((await handleAsaasFinancialWebhook(request(truncated), deps())).body, { received: true, reconciled: true });
 assertEquals(await refundC(), "settled|60.00");
 assertEquals(await sql(`SELECT concat_ws('|', processing_status, outcome_code) FROM ${T} WHERE event_id=${q(truncated.id)};`), "received|RECONCILIATION_REQUIRED");
@@ -138,6 +140,7 @@ refundPages = (offset) => offset === 0 ? { object: "list", hasMore: true, totalC
 const run = await recoverAsaasFinancialEvents(deps(), { storeId: STORE, ignoreSchedule: true, limit: 50 });
 assert(run.examined >= 1 && run.reconciled >= 1);
 assertEquals(await sql(`SELECT concat_ws('|', processing_status, outcome_code) FROM ${T} WHERE event_id=${q(truncated.id)};`), "ignored|SUPERSEDED_BY_PROVIDER_STATE");
+assertEquals(await sql(`SELECT concat_ws('|', processing_status, outcome_code) FROM ${T} WHERE event_id=${q(again.id)};`), "received|RECONCILIATION_REQUIRED");
 assertEquals(await refundC(), "settled|60.00");
 // Cash receipt: stored, held, never a settlement.
 const cash = event("PAYMENT_RECEIVED", payment(PAY_C, CHARGE_C, { status: "RECEIVED_IN_CASH" }));

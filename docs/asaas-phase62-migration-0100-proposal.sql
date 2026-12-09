@@ -402,6 +402,10 @@ REVOKE ALL ON FUNCTION public._finish_asaas_financial_event(uuid, text, text, uu
 
 -- Matriz normal: um evento por vez. A atualizacao da cobranca e a conclusao do evento acontecem juntas ou nao
 -- acontecem. Estorno nunca e aplicado a partir do evento: exige a lista oficial completa (reconciliacao).
+-- Evento recebido ate o inicio da ultima consulta oficial aplicada (pendente ou retido, inclusive no
+-- reprocessamento manual) nao e avaliado pela matriz: segue as mesmas exigencias de evidencia da reconciliacao e
+-- nunca altera a cobranca. Visualizacao e cancelamento do registro do boleto nao sao situacoes do provedor e
+-- continuam na matriz, como na reconciliacao.
 CREATE FUNCTION public._apply_asaas_financial_event(p_event uuid)
 RETURNS jsonb LANGUAGE plpgsql SET search_path = pg_catalog, public, pg_temp AS $$
 DECLARE e public.asaas_financial_webhook_events%ROWTYPE; ch public.store_charges%ROWTYPE;
@@ -454,6 +458,12 @@ BEGIN
   v_verdict := coalesce(public._asaas_charge_payload_verdict(ch.id, v_payment), public._asaas_event_status_verdict(v_kind, v_payment));
   IF v_verdict IS NOT NULL THEN
     RETURN public._finish_asaas_financial_event(e.id, 'held', v_verdict, ch.id, false);
+  END IF;
+  -- O estado oficial aplicado depois do recebimento deste evento e a autoridade: sem a lista oficial desta
+  -- tentativa (p_refunds_complete = false), o estorno parcial ainda nao esclarecido pede nova consulta.
+  IF ch.provider_state_at IS NOT NULL AND e.received_at <= ch.provider_state_at
+     AND v_kind NOT IN ('viewed', 'bank_slip_cancelled') THEN
+    RETURN public._settle_asaas_financial_event_by_snapshot(e.id, ch.id, false);
   END IF;
 
   v_cur := ch.status;
@@ -567,8 +577,11 @@ REVOKE ALL ON FUNCTION public._apply_asaas_financial_event(uuid) FROM PUBLIC, an
 --   confirmacao: pagamento registrado com o mesmo valor pago;
 --   recebimento: liquidacao registrada (pagamento apenas confirmado NAO esclarece o recebimento);
 --   estorno integral: cobranca estornada e total devolvido igual ao valor efetivamente pago;
---   estorno parcial: lista oficial completa nesta consulta E total devolvido registrado, menor que o valor pago e
---                    nao inferior ao que a propria notificacao declara (a lista completa sozinha nao esclarece).
+--   estorno parcial: lista oficial completa nesta consulta E total devolvido registrado, menor que o valor pago,
+--                    E total declarado pela propria notificacao coberto por esse total registrado. A lista completa
+--                    sozinha nao esclarece, e o total de um estorno anterior nao comprova a notificacao que nao
+--                    declara total algum: ela continua pendente. Devolucao integral comprovada (cobranca estornada
+--                    e total devolvido igual ao valor pago) esclarece qualquer estorno parcial.
 -- Evidencia insuficiente: o evento continua pendente e recuperavel. Evidencia contraditoria: o evento fica retido
 -- para analise (continua reprocessavel). Nenhum valor e presumido: so se comparam valores ja comprovados.
 CREATE FUNCTION public._settle_asaas_financial_event_by_snapshot(p_event uuid, p_charge uuid, p_refunds_complete boolean)
@@ -638,22 +651,23 @@ BEGIN
     IF NOT v_paid THEN
       RETURN public._finish_asaas_financial_event(e.id, 'held', 'CONTRADICTS_PROVIDER_STATE', ch.id, false);
     END IF;
+    IF ch.status = 'refunded' THEN
+      -- Estorno integral posterior: so esclarece o parcial quando o total devolvido comprovado e o valor pago.
+      IF ch.refunded_value IS NOT NULL AND ch.paid_value IS NOT NULL AND ch.refunded_value = ch.paid_value THEN
+        RETURN public._finish_asaas_financial_event(e.id, 'ignored', 'SUPERSEDED_BY_PROVIDER_STATE', ch.id, false);
+      END IF;
+      RETURN public._finish_asaas_financial_event(e.id, 'held', 'REFUND_EVIDENCE_INCONSISTENT', ch.id, false);
+    END IF;
     -- Sem a lista oficial completa nesta consulta, ou com a lista completa mas nenhum valor devolvido registrado:
     -- evidencia insuficiente.
     IF NOT coalesce(p_refunds_complete, false) OR ch.refunded_value IS NULL OR ch.paid_value IS NULL THEN
       RETURN public._finish_asaas_financial_event(e.id, 'received', 'RECONCILIATION_REQUIRED', ch.id, false);
     END IF;
-    -- O que a propria notificacao declara como devolvido serve apenas para NAO concluir: nunca e gravado.
+    -- O que a propria notificacao declara como devolvido serve apenas para comparar: nunca e gravado. Sem total
+    -- declarado nao ha evidencia que ligue esta notificacao ao total registrado (que pode ser de outro estorno).
     v_declared := public._asaas_money(v_payment->'embeddedRefunds'->>'doneTotal');
-    IF v_declared IS NOT NULL AND v_declared > ch.refunded_value THEN
+    IF v_declared IS NULL OR v_declared > ch.refunded_value THEN
       RETURN public._finish_asaas_financial_event(e.id, 'received', 'RECONCILIATION_REQUIRED', ch.id, false);
-    END IF;
-    IF ch.status = 'refunded' THEN
-      -- Estorno integral posterior: so esclarece o parcial quando o total devolvido e o valor pago.
-      IF ch.refunded_value = ch.paid_value THEN
-        RETURN public._finish_asaas_financial_event(e.id, 'ignored', 'SUPERSEDED_BY_PROVIDER_STATE', ch.id, false);
-      END IF;
-      RETURN public._finish_asaas_financial_event(e.id, 'held', 'REFUND_EVIDENCE_INCONSISTENT', ch.id, false);
     END IF;
     IF ch.refunded_value < ch.paid_value THEN
       RETURN public._finish_asaas_financial_event(e.id, 'ignored', 'SUPERSEDED_BY_PROVIDER_STATE', ch.id, false);
@@ -855,12 +869,15 @@ GRANT EXECUTE ON FUNCTION public.begin_asaas_charge_reconciliation(uuid,text) TO
 -- Recusa o estado lido sob outra revisao (operacao concorrente). So projeta a situacao quando identidade, termos
 -- e coerencia correspondem e a transicao e permitida; nunca regride. Valor pago: o informado pelo provedor.
 -- Estorno: somente o total da lista oficial completa de estornos concluidos (officialRefunds.complete), nunca o
--- valor original, nunca uma lista parcial. Completa informacoes ausentes mesmo sem mudanca de situacao.
+-- valor original, nunca uma lista parcial. A cobranca so e classificada como estornada quando esse total e
+-- exatamente o valor efetivamente pago; total menor nao altera nada e a consulta pode ser repetida. O estorno de
+-- pagamento ainda nao registrado localmente projeta antes apenas o registro do pagamento (confirmacao): a
+-- liquidacao bancaria nunca e presumida. Completa informacoes ausentes mesmo sem mudanca de situacao.
 CREATE FUNCTION public.apply_asaas_charge_provider_snapshot(p_store_id uuid, p_payment_id text, p_snapshot jsonb, p_expected_revision bigint)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
 DECLARE a public.store_asaas_accounts%ROWTYPE; ch public.store_charges%ROWTYPE; r record;
   v_verdict text; v_cur text; v_new text; v_status text; v_refund numeric; v_now timestamptz; v_changed boolean;
-  v_events integer := 0; v_later integer; v_net numeric; v_paid numeric; v_refs jsonb; v_complete boolean := false; v_done numeric; v_via_settled boolean;
+  v_events integer := 0; v_later integer; v_net numeric; v_paid numeric; v_refs jsonb; v_complete boolean := false; v_done numeric; v_via_confirmed boolean;
 BEGIN
   PERFORM public._assert_asaas_financial_executor();
   IF p_store_id IS NULL OR p_payment_id IS NULL OR p_payment_id !~ '^pay_[A-Za-z0-9]{6,64}$'
@@ -905,11 +922,12 @@ BEGIN
   END IF;
   v_now := clock_timestamp();
   IF v_new = 'pending' AND v_cur = 'viewed' THEN v_new := 'viewed'; END IF;
-  -- Estorno oficial de uma cobranca cujo pagamento nao foi registrado localmente: a liquidacao e projetada antes
-  -- (duas transicoes validas da matriz da migration 0098), com as mesmas evidencias exigidas abaixo.
-  v_via_settled := v_new = 'refunded' AND v_cur NOT IN ('confirmed', 'settled', 'refunded')
-                   AND public._asaas_charge_transition_allowed(v_cur, 'settled');
-  IF v_new <> v_cur AND NOT v_via_settled AND NOT public._asaas_charge_transition_allowed(v_cur, v_new) THEN
+  -- Estorno oficial de uma cobranca cujo pagamento nao foi registrado localmente: o registro do pagamento
+  -- (confirmacao) e projetado antes (duas transicoes validas da matriz da migration 0098), com as mesmas evidencias
+  -- exigidas abaixo. A liquidacao bancaria nao e presumida: settled_at permanece vazio.
+  v_via_confirmed := v_new = 'refunded' AND v_cur NOT IN ('confirmed', 'settled', 'refunded')
+                   AND public._asaas_charge_transition_allowed(v_cur, 'confirmed');
+  IF v_new <> v_cur AND NOT v_via_confirmed AND NOT public._asaas_charge_transition_allowed(v_cur, v_new) THEN
     RETURN jsonb_build_object('state', 'regression_blocked', 'status', v_cur);
   END IF;
 
@@ -935,14 +953,18 @@ BEGIN
     IF v_done IS NOT NULL AND v_done > v_paid THEN
       RETURN jsonb_build_object('state', 'held', 'outcome', 'REFUND_EVIDENCE_INCONSISTENT');
     END IF;
+    -- Estorno integral declarado com total devolvido menor que o valor efetivamente pago: a devolucao integral nao
+    -- esta comprovada. Nada e gravado, a revisao nao avanca e os eventos continuam pendentes e recuperaveis.
+    IF v_new = 'refunded' AND v_done <> v_paid THEN
+      RETURN jsonb_build_object('state', 'refund_evidence_required', 'outcome', 'REFUND_BELOW_PAID_VALUE');
+    END IF;
     IF v_done IS NOT NULL AND v_done > coalesce(ch.refunded_value, 0) THEN v_refund := v_done; END IF;
   END IF;
 
   v_changed := v_new <> v_cur OR (ch.paid_value IS NULL AND v_paid IS NOT NULL) OR (ch.net_value IS NULL AND v_net IS NOT NULL)
                OR v_refund IS DISTINCT FROM ch.refunded_value;
-  IF v_via_settled THEN
-    UPDATE public.store_charges SET status = 'settled', confirmed_at = coalesce(confirmed_at, v_now),
-      settled_at = coalesce(settled_at, v_now), paid_value = v_paid
+  IF v_via_confirmed THEN
+    UPDATE public.store_charges SET status = 'confirmed', confirmed_at = coalesce(confirmed_at, v_now), paid_value = v_paid
     WHERE id = ch.id;
   END IF;
   -- A revisao sempre avanca: o mesmo estado lido nao pode ser aplicado duas vezes.

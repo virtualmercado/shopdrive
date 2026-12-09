@@ -212,7 +212,7 @@ def main():
     rc, bad, n, err = h.conference(h.POST)
     record(rc == 0 and n == 14 and not bad, 'A13 the 0099 post-application conference is still 14 of 14 true after the proposal', (bad, err))
     rc, bad, n, err = h.conference(POST)
-    record(rc == 0 and n == 17 and not bad, 'A13.1 the read-only post-application conference of this proposal is 17 of 17 true', (bad, n, err[-300:]))
+    record(rc == 0 and n == 19 and not bad, 'A13.1 the read-only post-application conference of this proposal is 19 of 19 true', (bad, n, err[-300:]))
     rc, bad, n, err = h.conference(PRE)
     record(rc == 0 and bad, 'A13.2 the pre-application conference no longer passes once the proposal is applied (it cannot be mistaken for the post one)', (bad, n))
     p = h.runtext(PG, text)
@@ -552,9 +552,9 @@ def main():
            and ev(old_paid['eventRowId']) == 'held|CONTRADICTS_PROVIDER_STATE' and ev(old_refund['eventRowId']) == 'held|CONTRADICTS_PROVIDER_STATE',
            'K06 old payment and refund events that contradict the official state (still pending) are neither applied nor closed as ignored: held for review', (b, ev(old_paid['eventRowId'])))
     again = proc(old_paid['eventRowId'])
-    record(again['state'] == 'reconciliation_required' and st(c33, 'status, coalesce(paid_value::text, $$none$$)') == 'pending|none' and ev(old_paid['eventRowId']) == 'received|RECONCILIATION_REQUIRED'
+    record(again['state'] == 'held' and st(c33, 'status, coalesce(paid_value::text, $$none$$)') == 'pending|none' and ev(old_paid['eventRowId']) == 'held|CONTRADICTS_PROVIDER_STATE'
            and ev(old_refund['eventRowId']) == 'held|CONTRADICTS_PROVIDER_STATE',
-           'K07 a held contradictory event stays identifiable and reprocessable: reprocessing it does not settle the charge, it asks for the official state again', again)
+           'K07 a held contradictory event stays identifiable and reprocessable: reprocessing it follows the official evidence, not the normal matrix; it stays held and the charge is untouched', again)
     c34 = charge(34)
     snap(c34, pay(c34, status='PENDING'))
     late_old = send('PAYMENT_DELETED', pay(c34, deleted=True), created=OLD_T)
@@ -613,8 +613,8 @@ def main():
     refused('K24 the revision moved back by the owner', run(PG, f"UPDATE public.store_charges SET provider_state_revision = 0 WHERE id = '{cid(c38)}';"), 'ASAAS_CHARGE_REVISION_INVALID')
     c40 = charge(40)
     b = snap(c40, dict(pay(c40, status='REFUNDED'), officialRefunds=refs('150.50', 2)))
-    record(b['state'] == 'reconciled' and st(c40, 'status, paid_value, refunded_value, (settled_at IS NOT NULL)') == 'refunded|150.50|150.50|t',
-           'K25 an official refund of a charge whose payment was never notified: payment and refund are projected with their evidence', b)
+    record(b['state'] == 'reconciled' and st(c40, 'status, paid_value, refunded_value, (confirmed_at IS NOT NULL), (settled_at IS NULL)') == 'refunded|150.50|150.50|t|t',
+           'K25 an official refund of a charge whose payment was never notified: payment and refund are projected with their evidence; no bank settlement is presumed', b)
     # K5. Missing information completed without a change of situation; paid amount never replaced.
     c41 = charge(41, status='settled')
     b = snap(c41, pay(c41, status='RECEIVED', netValue='148.51'))
@@ -702,7 +702,7 @@ def main():
     record(out['state'] == 'held' and out['outcome'] == 'CROSS_TENANT_PAYMENT' and quick < 2 and st(c50) == 'viewed',
            "K43 store, environment and subaccount are applied before any charge lock: another store's locked charge is neither waited for nor touched", (out, quick))
     rc, bad, n, err = h.conference(POST)
-    record(rc == 0 and n == 17 and not bad, 'K44 the read-only post-application conference is still 17 of 17 true after every scenario', (bad, n, err[-200:]))
+    record(rc == 0 and n == 19 and not bad, 'K44 the read-only post-application conference is still 19 of 19 true after every scenario', (bad, n, err[-200:]))
 
     # ---------------- J. The real handler against the replica; scope preserved ----------------
     c14, c15, c16 = charge(14), charge(15, status='settled'), charge(16, status='settled')

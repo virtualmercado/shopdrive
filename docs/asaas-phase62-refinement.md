@@ -57,7 +57,7 @@ Desenvolvimento exclusivamente local e simulado. Nada foi aplicado ao banco real
 - Rollback: as duas tabelas são bloqueadas **antes** da conferência de histórico. Nenhuma reversão é automática.
 
 ## Conferências externas
-- Prévia (12 linhas) e posterior (17 linhas desde o ajuste final de 09/12/2026), um único SELECT cada, somente leitura.
+- Prévia (12 linhas) e posterior (19 linhas desde a conclusão de 09/12/2026), um único SELECT cada, somente leitura.
 - A conferência prévia foi executada no banco real pelo mecanismo somente leitura em 08/12/2026: **12 de 12 verdadeiras**. Estado lido, sem alteração: 1 subconta Sandbox, 1 pagador, 0 cobranças, 0 associações, 4 eventos cadastrais, 0 autorizações disponíveis.
 
 ## Testes (réplica local descartável e simulações)
@@ -98,3 +98,27 @@ Limites conhecidos, fora da função ajustada e não alterados:
 - `apply_asaas_charge_provider_snapshot` ainda projeta a cobrança como estornada quando o estado oficial declara estorno integral com total devolvido menor que o valor pago; o ajuste apenas impede o encerramento dos eventos nesse caso.
 - Um evento retido, se reprocessado manualmente pela matriz normal, é avaliado por ela, não por esta função.
 - Um segundo estorno parcial cuja notificação não declara total é encerrado quando a lista oficial completa já comprova um total devolvido anterior.
+
+
+## Conclusão da migration 0100 (09/12/2026) - três limitações corrigidas
+Substitui a versão do ajuste anterior (SHA `90d90980...f41d`, preservada em `docs/asaas-phase62-migration-0100-proposal-v3.sql`). Alterados somente os corpos e comentários de três funções; assinaturas, privilégios, tabelas, gatilhos, demais funções, rollback e conferência prévia inalterados. Diferenças integrais em `docs/asaas-phase62-migration-0100-final.diff`.
+
+1. `apply_asaas_charge_provider_snapshot`
+   - A cobrança só é classificada como estornada quando o total concluído da lista oficial completa é exatamente o valor efetivamente pago. Total menor: resposta `refund_evidence_required` (`REFUND_BELOW_PAID_VALUE`), nada é gravado, a revisão não avança e os eventos continuam pendentes e recuperáveis.
+   - Estorno oficial de cobrança sem pagamento registrado localmente: é projetado antes apenas o registro do pagamento (confirmação), nunca a liquidação bancária (`settled_at` permanece vazio). Por isso um `PAYMENT_RECEIVED` pendente dessa cobrança não é encerrado.
+2. `_apply_asaas_financial_event` (matriz normal, usada pela recuperação e pelo reprocessamento manual)
+   - Evento recebido até o início da última consulta oficial aplicada (pendente ou retido) não passa mais pela matriz: é avaliado pelas mesmas regras de `_settle_asaas_financial_event_by_snapshot`, que nunca alteram a cobrança. Sem a lista oficial da tentativa, o estorno parcial pede nova consulta. Visualização e cancelamento do registro do boleto seguem na matriz, como na reconciliação. Eventos recebidos depois da última consulta seguem a matriz, sem mudança.
+3. `_settle_asaas_financial_event_by_snapshot` (estorno parcial)
+   - Só é encerrado quando a notificação declara um total devolvido e esse total está coberto pelo total oficial registrado. Notificação sem total declarado não é comprovada pelo total de estornos anteriores: continua pendente e recuperável (retida para análise na 30ª tentativa). A devolução integral comprovada (cobrança estornada com total devolvido igual ao valor pago) encerra qualquer estorno parcial.
+
+Arquivos:
+- Migration definitiva `docs/asaas-phase62-migration-0100-proposal.sql`: SHA-256 `e3231d2cf673b56b1ca7ff145af67b5e732e226704b285883c30e4e42d5e199c`.
+- Conferência posterior `docs/asaas-phase62-0100-post-conference.sql`: SHA-256 `2d441b7e1c0907fb73b699eb6769ff2b08e4cda8a4be8eb5b7a2821c7f80c361`. 19 linhas: Q17 (md5 `b1f35d0e763e31393479381bd876688d`), Q18 (`apply_asaas_charge_provider_snapshot`, md5 `10935c8251a83b9a044909ad1587b3cb`) e Q19 (`_apply_asaas_financial_event`, md5 `8844429e2ed62cc084e716d977ef1865`) conferem os corpos definitivos.
+- Rollback, conferência prévia, `financialEvents.ts` e `financialWebhook.ts`: inalterados (mesmos SHA).
+
+Testes (réplica local descartável, dados sintéticos): `scripts/test-asaas-financial-settle-db.py`, **36 de 36** (saída em `docs/asaas-phase62-settle-test-output.txt`). A suíte `scripts/test-asaas-financial-webhook-db.py`, que não roda em partes e cujos cenários passam pelas três funções, **218 de 218**; três expectativas antigas foram atualizadas para o comportamento autorizado (K07, K25 e o cenário de estorno parcial do webhook simulado). A conferência posterior só foi executada na réplica.
+
+Consequências a conhecer:
+- Notificação de estorno parcial sem total declarado só é encerrada pela devolução integral comprovada; caso contrário fica retida para análise após 30 tentativas.
+- Cobrança estornada sem liquidação registrada mantém `PAYMENT_RECEIVED` pendente até ser retido para análise.
+- Evento novo (recebido depois da última consulta) de estorno parcial sobre cobrança já integralmente estornada continua sendo descartado como atrasado pela matriz.
