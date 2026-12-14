@@ -1,16 +1,18 @@
-// Real dependencies of the financial (PAYMENT_*) webhook path. Deployed execution defaults closed.
-// Destination when publication is authorized: supabase/functions/asaas-webhook/financialWiring.ts
+// Real dependencies of the financial (PAYMENT_*) webhook path, limited to the homologation store in Sandbox.
+// Activation proposal: both switches on. Destination when authorized: supabase/functions/asaas-webhook/financialWiring.ts
 import { asaasRequest, assertAsaasPhase2Environment } from "../_shared/asaasClient.ts";
 import { decryptSubaccountApiKey } from "../_shared/asaasCrypto.ts";
 import { type FinancialWebhookDeps, recoverAsaasFinancialEvents } from "./financialWebhook.ts";
 
 /** Stores, processes and recovers PAYMENT_* events. While false, PAYMENT_* is refused with 503 and nothing is stored. */
-export const FINANCIAL_WEBHOOK_EXECUTION_ENABLED = false;
+export const FINANCIAL_WEBHOOK_EXECUTION_ENABLED = true;
 /** Official GETs (payment and refund list) with the subaccount credential. While false, no provider call exists. */
-export const FINANCIAL_OFFICIAL_READS_ENABLED = false;
+export const FINANCIAL_OFFICIAL_READS_ENABLED = true;
 /** ShopDrive — Homologação Asaas: the only store and Sandbox subaccount the financial path accepts. */
 export const FINANCIAL_HOMOLOGATION_STORE = "323c7e89-7d28-492f-b3bc-be9f7f014bf0";
 export const FINANCIAL_HOMOLOGATION_ACCOUNT = "111ce0e7-8dd0-4348-97bd-4b25add64fb0";
+/** A request carrying this header is a manual recovery request and never reaches the webhook handlers. */
+export const FINANCIAL_RECOVERY_HEADER = "x-asaas-financial-recovery";
 /** Job name for a future internal recovery run. No entrypoint and no schedule use it yet. */
 export const FINANCIAL_RECOVERY_JOB = "asaas-financial-recovery";
 
@@ -161,4 +163,57 @@ export async function handleFinancialRecoveryJob(
   if (!deps.financial) return { status: 503, body: { error: "financial_processing_unavailable" } };
   const summary = await recoverAsaasFinancialEvents(deps.financial, { storeId: FINANCIAL_HOMOLOGATION_STORE });
   return { status: 200, body: { ...summary } };
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const RECOVERY_FIELDS = new Set(["action", "storeId", "environment", "ignoreSchedule"]);
+
+/**
+ * Manual recovery of stored financial events: one run, asked for by a signed-in platform administrator,
+ * for the homologation store in Sandbox only. Returns counters, never event contents. Nothing schedules it.
+ */
+export async function handleManualFinancialRecovery(
+  req: Request,
+  deps: {
+    getUserId: (bearer: string) => Promise<string | null>;
+    isAdmin: (actor: string) => Promise<boolean>;
+    financial: FinancialWebhookDeps | null;
+  },
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  const refuse = (status: number, code: string) => ({ status, body: { ok: false, error: code } });
+  if (req.method !== "POST") return refuse(405, "method_not_allowed");
+  if (req.headers.get(FINANCIAL_RECOVERY_HEADER) !== "manual") return refuse(400, "invalid_request");
+  const authorization = req.headers.get("Authorization") ?? "";
+  const bearer = /^Bearer\s+\S+$/i.test(authorization) ? authorization.replace(/^Bearer\s+/i, "") : null;
+  if (!bearer) return refuse(401, "not_authenticated");
+  const actor = await deps.getUserId(bearer).catch(() => null);
+  if (typeof actor !== "string" || !UUID.test(actor)) return refuse(401, "not_authenticated");
+  if (!(await deps.isAdmin(actor).catch(() => false))) return refuse(403, "forbidden");
+
+  const text = await req.text();
+  if (text.length > 2_048) return refuse(400, "invalid_input");
+  let input: unknown;
+  try {
+    input = JSON.parse(text);
+  } catch {
+    return refuse(400, "invalid_json");
+  }
+  if (!input || typeof input !== "object" || Array.isArray(input)) return refuse(400, "invalid_input");
+  const parsed = input as Record<string, unknown>;
+  if (Object.keys(parsed).some((field) => !RECOVERY_FIELDS.has(field))) return refuse(400, "invalid_input");
+  if (parsed.action !== "recover_financial_events") return refuse(400, "invalid_action");
+  if (parsed.environment !== "sandbox") {
+    return refuse(parsed.environment === "production" ? 403 : 400, parsed.environment === "production" ? "ASAAS_PRODUCTION_BLOCKED" : "ASAAS_INVALID_ENVIRONMENT");
+  }
+  if (parsed.storeId !== FINANCIAL_HOMOLOGATION_STORE) return refuse(403, "forbidden");
+  if (parsed.ignoreSchedule !== undefined && typeof parsed.ignoreSchedule !== "boolean") return refuse(400, "invalid_input");
+  if (!deps.financial) return refuse(503, "financial_processing_unavailable");
+  try {
+    const summary = await recoverAsaasFinancialEvents(deps.financial, {
+      storeId: FINANCIAL_HOMOLOGATION_STORE, ignoreSchedule: parsed.ignoreSchedule === true,
+    });
+    return { status: 200, body: { ok: true, state: "recovered", environment: "sandbox", storeId: FINANCIAL_HOMOLOGATION_STORE, ...summary } };
+  } catch {
+    return refuse(503, "processing_unavailable");
+  }
 }

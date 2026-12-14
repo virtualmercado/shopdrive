@@ -24,3 +24,5 @@ echo "== onboarding inspection (existing, unchanged) =="
 deno test "${PERMS[@]}" asaas-manage-subaccount/asaasOnboarding_test.ts
 echo "== webhook event update and widened inspection (new) =="
 deno test "${PERMS[@]}" asaas-manage-subaccount/asaasWebhookEvents_test.ts
+echo "== manual recovery header: browser preflight (new) =="
+deno test "${PERMS[@]}" asaas-webhook/financialRecoveryCors_test.ts

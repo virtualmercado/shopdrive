@@ -11,9 +11,9 @@ import {
   optionalIdentifier,
   parseAsaasAccountStatuses,
   parseAsaasDocumentGroups,
-  parseAsaasWebhookConfiguration,
   sanitizeAsaasAccount,
 } from "../_shared/asaasSubaccount.ts";
+import { describeAsaasWebhookConfiguration, webhookEventsFor, type WebhookEventProfile } from "./webhookEvents.ts";
 
 export interface BeginResult {
   state: string;
@@ -384,7 +384,7 @@ export async function runAsaasOnboardingInspection(
     const webhookResponse = await asaasRequest({
       environment: "sandbox", apiKey: key, path: "/webhooks", method: "GET", fetchImpl: deps.fetchImpl,
     });
-    const webhook = parseAsaasWebhookConfiguration(webhookResponse, expectedWebhookUrl);
+    const webhook = describeAsaasWebhookConfiguration(webhookResponse, expectedWebhookUrl);
     if (!webhook) throw new AsaasError("ASAAS_INVALID_RESPONSE");
 
     return {
@@ -400,6 +400,81 @@ export async function runAsaasOnboardingInspection(
         webhook,
       },
     };
+  } catch (caught) {
+    const sanitized = sanitizeAsaasError(caught);
+    const status = sanitized.code === "ASAAS_TIMEOUT" ? 504 : sanitized.code === "ASAAS_RATE_LIMITED" ? 429 : 502;
+    return error(status, sanitized.code);
+  } finally {
+    key = "";
+  }
+}
+
+/** The only webhook this action may change: the one created with the homologation subaccount. */
+const FINANCIAL_WEBHOOK_ID = "05d63ef9-8285-4761-afbd-6955d19e1661";
+
+/**
+ * Adds or removes the charge events on the existing webhook. One read, at most one PUT that carries only
+ * `events` (every omitted field keeps its value at the provider), one confirming read. Never creates a webhook.
+ */
+export async function runAsaasWebhookEventsUpdate(
+  actor: string,
+  input: Record<string, unknown>,
+  deps: AsaasProvisioningDeps,
+): Promise<Result> {
+  if (input.action !== "update_webhook_events") return error(400, "invalid_action");
+  if (input.environment !== "sandbox") {
+    return error(input.environment === "production" ? 403 : 400, input.environment === "production" ? "ASAAS_PRODUCTION_BLOCKED" : "ASAAS_INVALID_ENVIRONMENT");
+  }
+  if (!isUuid(input.storeId)) return error(400, "invalid_store_id");
+  if (input.mode !== "enable_financial" && input.mode !== "disable_financial") return error(400, "invalid_mode");
+  // Charge events may only be subscribed after financial processing is active, or the provider queue would see 503s.
+  if (input.mode === "enable_financial" && input.confirmProcessingActive !== true) return error(400, "processing_confirmation_required");
+  if (!(await deps.isAdmin(actor).catch(() => false))) return error(403, "forbidden");
+  if (input.storeId !== PHASE_4_1_STORE_ID) return error(403, "forbidden");
+  try {
+    assertAsaasPhase2Environment(deps.env("ASAAS_ENVIRONMENT")?.trim());
+  } catch (caught) {
+    const sanitized = sanitizeAsaasError(caught);
+    return error(sanitized.code === "ASAAS_PRODUCTION_BLOCKED" ? 403 : 503, sanitized.code);
+  }
+  const expectedWebhookUrl = webhookUrl(deps.env("SUPABASE_URL"));
+  if (!expectedWebhookUrl) return error(503, "ASAAS_WEBHOOK_URL_NOT_CONFIGURED");
+  const target: WebhookEventProfile = input.mode === "enable_financial" ? "account_and_financial" : "account";
+  const result = (status: number, state: string, webhook: Record<string, unknown>): Result => ({
+    status,
+    body: { ok: status === 200, ...(status === 200 ? { state } : { error: state }), environment: "sandbox", storeId: input.storeId, target, webhook },
+  });
+
+  let key = "";
+  try {
+    const account = await deps.getOnboardingAccount(input.storeId);
+    if (!account || account.accountId !== PHASE_4_1_ACCOUNT_ID || !account.encryptedApiKey) {
+      return error(409, "ASAAS_ACCOUNT_BINDING_MISMATCH");
+    }
+    key = await decryptSubaccountApiKey(account.encryptedApiKey, deps.env("ASAAS_SUBACCOUNT_ENCRYPTION_KEY") ?? "");
+    const read = async () => {
+      const webhook = describeAsaasWebhookConfiguration(await asaasRequest({
+        environment: "sandbox", apiKey: key, path: "/webhooks", method: "GET", fetchImpl: deps.fetchImpl,
+      }), expectedWebhookUrl);
+      if (!webhook) throw new AsaasError("ASAAS_INVALID_RESPONSE");
+      return webhook;
+    };
+    const before = await read();
+    // Wrong identifier, paused queue, disabled, non-sequential or any event set other than the two known ones: no write.
+    if (before.id !== FINANCIAL_WEBHOOK_ID || before.configurationValid !== true) {
+      return result(409, "ASAAS_WEBHOOK_UNEXPECTED_CONFIGURATION", before);
+    }
+    if (before.profile === target) return result(200, "unchanged", before);
+
+    await asaasRequest({
+      environment: "sandbox", apiKey: key, path: `/webhooks/${FINANCIAL_WEBHOOK_ID}`, method: "PUT",
+      body: { events: webhookEventsFor(target) }, fetchImpl: deps.fetchImpl,
+    });
+    const after = await read();
+    if (after.id !== FINANCIAL_WEBHOOK_ID || after.configurationValid !== true || after.profile !== target) {
+      return result(409, "ASAAS_WEBHOOK_UPDATE_NOT_CONFIRMED", after);
+    }
+    return result(200, "updated", after);
   } catch (caught) {
     const sanitized = sanitizeAsaasError(caught);
     const status = sanitized.code === "ASAAS_TIMEOUT" ? 504 : sanitized.code === "ASAAS_RATE_LIMITED" ? 429 : 502;
@@ -431,6 +506,9 @@ export async function handleAsaasManageSubaccount(req: Request, deps: AsaasProvi
   }
   if (parsed.action === "inspect_onboarding") {
     return await runAsaasOnboardingInspection(actor, parsed, deps);
+  }
+  if (parsed.action === "update_webhook_events") {
+    return await runAsaasWebhookEventsUpdate(actor, parsed, deps);
   }
   if (parsed.action === "reconcile_events") {
     if (parsed.environment !== undefined && parsed.environment !== "sandbox") return error(403, "ASAAS_PRODUCTION_BLOCKED");

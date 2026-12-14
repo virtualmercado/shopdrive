@@ -5,10 +5,17 @@ import { routeAsaasWebhook } from "./financialWebhook.ts";
 import { createFinancialWebhookDeps, FINANCIAL_RECOVERY_HEADER, handleManualFinancialRecovery } from "./financialWiring.ts";
 import { createAsaasEventReconciler } from "../_shared/asaasAccountReconciliation.ts";
 
+// Browser preflight of the manual recovery: only declares its header. Authentication stays in the recovery handler.
+const preflightHeaders = {
+  ...corsHeaders,
+  "Access-Control-Allow-Headers": `${corsHeaders["Access-Control-Allow-Headers"]}, ${FINANCIAL_RECOVERY_HEADER}`,
+};
+
 const json = (body: unknown, status: number) =>
   new Response(JSON.stringify(body), { status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
 
 Deno.serve(async (req) => {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: preflightHeaders });
   const url = Deno.env.get("SUPABASE_URL");
   const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
   if (!url || !serviceRoleKey) return json({ received: false, error: "webhook_unavailable" }, 503);
