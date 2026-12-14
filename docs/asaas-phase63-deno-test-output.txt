@@ -1,0 +1,47 @@
+== pure rules and HTTP entry ==
+[0m[32mCheck[0m asaas-manage-charge/charge_test.ts
+[0m[38;5;245mrunning 11 tests from ./asaas-manage-charge/charge_test.ts[0m
+payload: exact official fields, stable bytes and hash ... [0m[32mok[0m [0m[38;5;245m(32ms)[0m
+payload: invalid terms never serialize ... [0m[32mok[0m [0m[38;5;245m(2ms)[0m
+money: exact two decimals, never rounded ... [0m[32mok[0m [0m[38;5;245m(0ms)[0m
+provider payment: reduced to link evidence, payer data dropped ... [0m[32mok[0m [0m[38;5;245m(0ms)[0m
+provider payment: missing or malformed evidence is null ... [0m[32mok[0m [0m[38;5;245m(0ms)[0m
+payment list: count only from a provably complete list ... [0m[32mok[0m [0m[38;5;245m(0ms)[0m
+bank slip: digits only, exact lengths ... [0m[32mok[0m [0m[38;5;245m(0ms)[0m
+http: method, session and administrator ... [0m[32mok[0m [0m[38;5;245m(11ms)[0m
+http: Production, other stores, unknown actions and unexpected fields never reach the operations ... [0m[32mok[0m [0m[38;5;245m(3ms)[0m
+http: closed phase answers 403 and calls nothing ... [0m[32mok[0m [0m[38;5;245m(0ms)[0m
+http: states map to 200 or 409; failures never expose details ... [0m[32mok[0m [0m[38;5;245m(1ms)[0m
+
+[0m[32mok[0m | 11 passed | 0 failed [0m[38;5;245m(125ms)[0m
+
+== issue orchestration (simulated database and provider) ==
+[0m[32mCheck[0m asaas-manage-charge/operations_test.ts
+[0m[38;5;245mrunning 22 tests from ./asaas-manage-charge/operations_test.ts[0m
+proposal constants: single first issue, controlled Master ... [0m[32mok[0m [0m[38;5;245m(33ms)[0m
+closed phase: nothing is read or called ... [0m[32mok[0m [0m[38;5;245m(4ms)[0m
+scope: another Master, store, environment or a client hash are refused before any call ... [0m[32mok[0m [0m[38;5;245m(1ms)[0m
+order and reservation: fixed homologation payer, amount as exact text, token never returned ... [0m[32mok[0m [0m[38;5;245m(1ms)[0m
+authorization: server-computed hash, Master session, at most 10 minutes ... [0m[32mok[0m [0m[38;5;245m(2ms)[0m
+issue: preflight, claim, one POST of the authorized bytes, link, bank slip, events ... [0m[32mok[0m [0m[38;5;245m(3ms)[0m
+issue: without a matching unused authorization nothing reaches the provider ... [0m[32mok[0m [0m[38;5;245m(0ms)[0m
+issue: first-issue limit stops before any provider call ... [0m[32mok[0m [0m[38;5;245m(1ms)[0m
+issue: expired reservation asks for recovery; no claim, no POST ... [0m[32mok[0m [0m[38;5;245m(0ms)[0m
+issue: preflight unavailable, incomplete or already showing a payment never claims ... [0m[32mok[0m [0m[38;5;245m(1ms)[0m
+issue: a claim that is not granted never sends ... [0m[32mok[0m [0m[38;5;245m(1ms)[0m
+issue: a claim answering other terms than the ones hashed is recorded unknown, without POST ... [0m[32mok[0m [0m[38;5;245m(2ms)[0m
+issue: timeout, network, 401, 429 and 5xx are inconclusive: unknown, exactly one POST, no retry ... [0m[32mok[0m [0m[38;5;245m(5ms)[0m
+issue: only HTTP 400 is a definitive refusal ... [0m[32mok[0m [0m[38;5;245m(1ms)[0m
+issue: an unreadable response or a failed persistence is unknown, never a second POST ... [0m[32mok[0m [0m[38;5;245m(2ms)[0m
+issue: the database decides on conflicting evidence ... [0m[32mok[0m [0m[38;5;245m(0ms)[0m
+issue: bank-slip or event failures never undo the link ... [0m[32mok[0m [0m[38;5;245m(0ms)[0m
+a started send is only ever reconciled: create and reconcile never POST again ... [0m[32mok[0m [0m[38;5;245m(0ms)[0m
+reconciliation evidence: none, several, incomplete, unavailable ... [0m[32mok[0m [0m[38;5;245m(0ms)[0m
+linked and blocked charges: no send, no claim; bank slip completed on reconcile ... [0m[32mok[0m [0m[38;5;245m(0ms)[0m
+reserved charge: reconcile does nothing; recover renews through the database only ... [0m[32mok[0m [0m[38;5;245m(0ms)[0m
+status: sanitized view, no token, no provider call ... [0m[32mok[0m [0m[38;5;245m(0ms)[0m
+
+[0m[32mok[0m | 22 passed | 0 failed [0m[38;5;245m(89ms)[0m
+
+== entry point type-check (never executed) ==
+[0m[32mCheck[0m asaas-manage-charge/index.ts

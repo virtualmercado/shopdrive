@@ -1,0 +1,90 @@
+ok   A01 read-only pre-application conference: 8 of 8 true
+ok   A02 no nominal reference to the platform-managed roles, comments included
+ok   A03 no transaction control, role or owner change, drop, replace, data statement or change to an existing table
+ok   A04 no function updates or deletes orders, payment_status, gateways or stock; the only write on orders is the insert of the synthetic order
+ok   A05 service_role would keep a direct write on the authorizations: proposal refused (ASAAS_0101_UNEXPECTED_TABLE_PRIVILEGE), full rollback
+ok   A06 a signed-in user would execute the send claim: proposal refused (ASAAS_0101_UNEXPECTED_FUNCTION_PRIVILEGE), full rollback
+ok   A07 the send claim would skip the executor assertion: proposal refused (ASAAS_0101_FUNCTION_NOT_SAFE), full rollback
+ok   A08 the write guard of the authorizations would be missing: proposal refused (ASAAS_0101_PROTECTION_TRIGGER_NOT_AS_EXPECTED), full rollback
+ok   A09 row security would be off: proposal refused (ASAAS_0101_RLS_NOT_AS_EXPECTED), full rollback
+ok   A10 the proposal applies in one transaction with every structural check passing
+ok   A11 read-only post-application conference: 12 of 12 true
+ok   A12 every function of migrations 0092 to 0100 is byte-identical after the application (body, privileges, owner)
+ok   A13 the reversal reference restores the exact previous structure
+ok   A14 a second application is refused
+ok   B01 a signed-in administrator calling the order preparation directly -> refused (permission denied)
+ok   B02 the function owner acting outside the API path -> refused (permission denied)
+ok   B03 an operator without the admin role -> refused (ASAAS_CUSTOMER_FORBIDDEN)
+ok   B04 another store -> refused (ASAAS_CUSTOMER_SCOPE_BLOCKED)
+ok   B05 amounts below 5.00, above 100.00 or with more than two decimals create nothing
+ok   B06 the synthetic order has no customer, no buyer data, no payment means; its association carries the operator; no customer record is created
+ok   B07 one synthetic order at a time: a second preparation creates nothing
+ok   B08 (why the name is empty) an order carrying a buyer name is linked to a customer record by the existing registration and is no longer a visitor order
+ok   C01 the unchanged 0098 reservation accepts the synthetic order
+ok   C02 the backend credential authorizing without a Master session -> refused (ASAAS_CHARGE_FORBIDDEN)
+ok   C03 a signed-in user without the admin role -> refused (ASAAS_CHARGE_FORBIDDEN)
+ok   C04 a window longer than the local reservation -> refused (ASAAS_CHARGE_INVALID_AUTHORIZATION)
+ok   C05 another attempt token -> refused (ASAAS_CHARGE_INVALID_AUTHORIZATION)
+ok   C06 another external reference -> refused (ASAAS_CHARGE_INVALID_AUTHORIZATION)
+ok   C07 a direct insert by the backend credential -> refused (permission denied)
+ok   C07.1 a direct insert by a platform maintenance role (it holds INSERT by default) -> refused (ASAAS_DIRECT_WRITE_BLOCKED)
+ok   C08 the Master session authorizes exactly this charge, attempt, content, amount and due date; the charge is not touched
+ok   C09 a second authorization while one is available -> refused (ASAAS_CHARGE_AUTHORIZATION_EXISTS)
+ok   C10 the owner re-enabling or editing an authorization -> refused (ASAAS_CHARGE_AUTH_IMMUTABLE)
+ok   C11 deleting an authorization -> refused (ASAAS_CHARGE_AUTH_HISTORY_IMMUTABLE)
+ok   D01 a signed-in administrator calling the claim directly -> refused (permission denied)
+ok   D02 a platform maintenance role executing the claim -> refused (ASAAS_FINANCIAL_EXECUTOR_NOT_AUTHORIZED)
+ok   D03 no authorization: nothing is claimed
+ok   D04 another content (hash) than the authorized one: nothing is claimed, the authorization is not consumed
+ok   D05 another administrator than the authorized operator: nothing is claimed
+ok   D06 a stale attempt token: nothing is claimed
+ok   D07 exclusivity at send time: a pending payment of another gateway on the order blocks the claim
+ok   D08 a checkout attempt in progress on the order blocks the claim
+ok   D09 an order no longer awaiting payment blocks the claim
+ok   D10 an order whose amount no longer equals the authorized amount blocks the claim
+ok   D11 four concurrent claims with the same authorization: exactly one is claimed; the authorization is consumed once
+ok   D12 a consumed authorization and a started send never allow another claim
+ok   D13 a new authorization for a charge whose send started -> refused (ASAAS_CHARGE_INVALID_AUTHORIZATION)
+ok   D14 the owner moving a sent charge back to reserved -> refused (ASAAS_CHARGE_INVALID_TRANSITION)
+ok   D15 the reservation renewal refuses a charge whose send started
+ok   D16 a second charge for the same order (0098 unique key) -> refused (ASAAS_CHARGE_REPLACEMENT_NOT_AVAILABLE)
+ok   D17 reserving the same order again only reports that reconciliation is required
+ok   E01 an inconclusive send is recorded as unknown
+ok   E02 an unknown result never allows another send
+ok   E03 incomplete official evidence concludes nothing
+ok   E04 a complete official list without the payment keeps the charge unknown (no new send)
+ok   E05 a payment object without the due date is incomplete evidence: not linked, not blocked
+ok   E06 financial events arriving before the link are stored, stay pending with a scheduled attempt and never link or change the charge
+ok   E07 exactly one payment with the same reference, payer, boleto, amount and due date: linked as pending, links stored, earlier events immediately recoverable
+ok   E08 the unchanged Phase 6.2 recovery then processes them in provider order: created (no effect), confirmed (charge confirmed, paid amount recorded)
+ok   E09 repeating the conclusion is idempotent; another payment id never replaces the linked one
+ok   E10 the order row is byte-identical after reservation, claim, link and confirmation: payment_status and status are never written
+ok   E11 a payment carrying our reference with another amount is never linked: blocked for administrative review
+ok   E12 a blocked charge is never linked or sent afterwards
+ok   E13 a payment of another payer is never linked
+ok   E14 more than one provider payment with our reference: blocked, none linked
+ok   E15 a payment already linked to another local charge is never attached twice
+ok   E16 a payment with another due date is never linked
+ok   E17 a late link of a payment no longer pending links as pending without asserting a provider status and asks for the official state
+ok   E18 the unchanged Phase 6.2 reconciliation then projects the official situation
+ok   E19 only a definitive provider refusal (HTTP 400) is a rejection: server errors and rate limits are not
+ok   E20 a definitive refusal blocks the charge: no new send for it
+ok   E21 an inconclusive result is never converted into a refusal
+ok   E22 and it still links when the official evidence appears
+ok   F01 bank-slip data is refused for a charge not linked or for another payment
+ok   F02 a malformed line or a link outside the provider domain is refused
+ok   F03 the line and the bar code are stored without touching the financial situation
+ok   F04 storing again is idempotent; a different value never replaces the stored one
+ok   G01 a reservation still valid is not renewed
+ok   G02 an expired reservation is never sent, even with an authorization
+ok   G03 authorizing an expired reservation -> refused (ASAAS_CHARGE_INVALID_AUTHORIZATION)
+ok   G04 the renewal issues a new attempt and withdraws the earlier authorization
+ok   G05 the earlier authorization and the earlier attempt are worthless
+ok   G06 a new Master authorization for the new attempt allows the single send
+ok   G07 and its conclusion links the charge
+ok   H01 every synthetic order still is pending, awaiting payment, without payment means and without customer
+ok   H02 no row in the existing gateways, checkout attempts, account webhook events or customer records
+ok   H03 every function of migrations 0092 to 0100 is still byte-identical
+ok   H04 the post-application conference still holds structurally (only its two "empty" rows differ once the flow ran)
+
+88/88 checks passed
