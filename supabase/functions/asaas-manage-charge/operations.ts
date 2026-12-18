@@ -1,11 +1,20 @@
 // Asaas Phase 6.3: orchestration of the first boleto issue. Every dependency is server-owned and injected.
 // Proposal. Destination when authorized: supabase/functions/asaas-manage-charge/operations.ts
 // One POST per charge, ever: after the send claim nothing in this file can reach POST again for that charge.
-import { CHARGE_PAYER, CHARGE_STORE, isDate, isMoney, isPaymentId, isUuid, readBankSlip, readPaymentList, normalizeProviderPayment,
+import { CHARGE_PAYER, CHARGE_STORE, describeBankSlip, describePaymentList, isDate, isMoney, isPaymentId, isUuid, readBankSlip, readPaymentList, normalizeProviderPayment,
   serializeChargePayload, type ProviderPayment } from "./charge.ts";
 
 /** Opens the issue path. While false every action answers ASAAS_PHASE_63_NOT_AUTHORIZED and nothing is called. */
-export const CHARGE_EXTERNAL_EXECUTION_ENABLED = false;
+export const CHARGE_EXTERNAL_EXECUTION_ENABLED: boolean = false;
+/**
+ * Reconciliation-only window, valid only while the switch above is false: the single charge named here may be
+ * read, diagnosed and reconciled (GET only) by the controlled Master. Nothing can be created or sent.
+ * Null closes it. Opened on 18/12/2026 for charge a598ee35-8502-4e5c-bbf8-3de97cc09072 and closed the same day.
+ */
+export const CHARGE_RECONCILIATION_ONLY: string | null = null;
+const RECONCILIATION_ACTIONS: readonly string[] = ["status", "diagnose", "reconcile"];
+const RECONCILIATION_RPCS: readonly string[] = ["record_asaas_charge_unknown", "complete_asaas_charge_send", "record_asaas_charge_bank_slip",
+  "recover_asaas_financial_webhook_events"];
 /** The only Master allowed to operate the first issue (same controlled Master of the payer phase). */
 export const CHARGE_CONTROLLED_MASTER = "e599e99d-9156-4b8e-a5af-00b19ceec4c1";
 /** First issue: at most this many charges of the store may ever have started a send through this function. */
@@ -23,6 +32,8 @@ export interface ChargeRow {
 export interface TransportFailure { code: string; httpStatus: number | null }
 export interface ChargeOperationDeps {
   enabled: () => boolean;
+  /** Charge id while only its reconciliation is open; null or absent when the whole issue path is open. */
+  reconcileOnly?: () => string | null;
   /** Validates Master, store, Sandbox and approved subaccount in the database; returns the subaccount row id. */
   scope: (actor: string) => Promise<string>;
   row: (chargeId: string) => Promise<ChargeRow | null>;
@@ -44,9 +55,16 @@ const failure = (caught: unknown): TransportFailure => {
 export function createChargeOperations(deps: ChargeOperationDeps) {
   const now = () => (deps.now ? deps.now() : Date.now());
   const gate = () => { if (!deps.enabled()) throw new Error("ASAAS_CHARGE_PHASE_NOT_AUTHORIZED"); };
-  const call = async (name: string, args: Record<string, unknown>, asUser = false) => { gate(); return await deps.rpc(name, args, asUser); };
+  const only = () => (deps.reconcileOnly ? deps.reconcileOnly() : null);
+  const closed = () => new Error("ASAAS_CHARGE_PHASE_NOT_AUTHORIZED");
+  const call = async (name: string, args: Record<string, unknown>, asUser = false) => {
+    gate();
+    if (only() !== null && (asUser || !RECONCILIATION_RPCS.includes(name))) throw closed();
+    return await deps.rpc(name, args, asUser);
+  };
   const transport = async (actor: string, account: string, method: "GET" | "POST", path: string, body?: string) => {
     gate();
+    if (only() !== null && method !== "GET") throw closed();
     if (await deps.scope(actor) !== account) throw new Error("ASAAS_CHARGE_SCOPE_BLOCKED");
     gate();
     return await deps.transport(method, path, body);
@@ -61,6 +79,8 @@ export function createChargeOperations(deps: ChargeOperationDeps) {
     gate();
     if (input.environment !== "sandbox" || input.storeId !== CHARGE_STORE || !isUuid(actor)) throw new Error("ASAAS_CHARGE_SCOPE_BLOCKED");
     if (actor !== CHARGE_CONTROLLED_MASTER) throw new Error("ASAAS_CHARGE_CONTROLLED_SCOPE_BLOCKED");
+    const restricted = only();
+    if (restricted !== null && (!RECONCILIATION_ACTIONS.includes(String(input.action)) || input.chargeId !== restricted)) throw closed();
     if (input.payloadHash !== undefined || input.payload_hash !== undefined) throw new Error("ASAAS_CHARGE_CLIENT_HASH_BLOCKED");
     const account = await deps.scope(actor);
     const base = { p_actor: actor, p_store_id: CHARGE_STORE, p_environment: "sandbox", p_account_id: account };
@@ -82,6 +102,19 @@ export function createChargeOperations(deps: ChargeOperationDeps) {
     if (!row || row.accountId !== account) throw new Error("ASAAS_CHARGE_SCOPE_BLOCKED");
     if (input.action === "status") return { state: "found", ...view(row) };
     if (row.billingType !== "BOLETO") return { state: "unsupported_billing_type", chargeId: row.id };
+    if (input.action === "diagnose") {
+      // Read only: nothing is written and the charge is left exactly as it was.
+      if (!row.sent) return { state: "send_not_claimed", chargeId: row.id };
+      const read = async (path: string) => {
+        try { return { body: await transport(actor, account, "GET", path), failed: null }; }
+        catch (caught) { return { body: null, failed: failure(caught) }; }
+      };
+      const list = await read(`/payments?externalReference=${encodeURIComponent(row.reference)}&limit=100&offset=0`);
+      const slip = row.state === "linked" && row.paymentId ? await read(`/payments/${row.paymentId}/identificationField`) : null;
+      return { state: "diagnosed", chargeId: row.id, reservationState: row.state,
+        list: list.failed ? { unavailable: list.failed } : describePaymentList(list.body, row.reference, row.payerProviderId),
+        bankSlip: slip === null ? null : slip.failed ? { unavailable: slip.failed } : describeBankSlip(slip.body) };
+    }
     const identity = { ...base, p_charge_id: row.id, p_attempt_token: row.token, p_external_reference: row.reference };
 
     const recoverEvents = async () => {

@@ -5,7 +5,7 @@ import { corsHeaders } from "npm:@supabase/supabase-js@2/cors";
 import { asaasRequest, assertAsaasPhase2Environment, sanitizeAsaasError } from "../_shared/asaasClient.ts";
 import { decryptSubaccountApiKey } from "../_shared/asaasCrypto.ts";
 import { CHARGE_ASAAS_ACCOUNT, CHARGE_STORE, handleAsaasManageCharge, toMoney } from "./charge.ts";
-import { CHARGE_EXTERNAL_EXECUTION_ENABLED, createChargeOperations, type ChargeRow } from "./operations.ts";
+import { CHARGE_EXTERNAL_EXECUTION_ENABLED, CHARGE_RECONCILIATION_ONLY, createChargeOperations, type ChargeRow } from "./operations.ts";
 
 const json = (body: unknown, status: number) => new Response(JSON.stringify(body), {
   status, headers: { ...corsHeaders, "Content-Type": "application/json" },
@@ -21,7 +21,9 @@ Deno.serve(async (req) => {
   const authenticated = createClient(url, anon, { ...options, global: { headers: { Authorization: req.headers.get("Authorization") ?? "" } } });
   let sandbox = true;
   try { assertAsaasPhase2Environment(Deno.env.get("ASAAS_ENVIRONMENT")?.trim()); } catch { sandbox = false; }
-  const enabled = () => CHARGE_EXTERNAL_EXECUTION_ENABLED === true && sandbox;
+  const issuing = CHARGE_EXTERNAL_EXECUTION_ENABLED === true;
+  // With issuing closed, only the reconciliation of one charge may be open: reads and GETs, never a send.
+  const enabled = () => (issuing || CHARGE_RECONCILIATION_ONLY !== null) && sandbox;
 
   const account = async () => {
     const { data, error } = await server.from("store_asaas_accounts").select("id,asaas_account_id,status,encrypted_api_key,creation_attempt_token")
@@ -33,6 +35,7 @@ Deno.serve(async (req) => {
   };
   const run = createChargeOperations({
     enabled,
+    reconcileOnly: () => (issuing ? null : CHARGE_RECONCILIATION_ONLY),
     scope: async (actor) => {
       const row = await account();
       const { error } = await server.rpc("_lock_asaas_customer_scope", { p_actor: actor, p_store_id: CHARGE_STORE, p_environment: "sandbox", p_account_id: row.id });
@@ -80,7 +83,8 @@ Deno.serve(async (req) => {
       return data as Record<string, unknown>;
     },
     transport: async (method, path, serializedBody) => {
-      if (!enabled()) throw new Error("ASAAS_CHARGE_PHASE_NOT_AUTHORIZED");
+      // Transport layer: while issuing is closed nothing but GET leaves this function.
+      if (!enabled() || (method !== "GET" && !issuing)) throw new Error("ASAAS_CHARGE_PHASE_NOT_AUTHORIZED");
       const row = await account();
       const master = Deno.env.get("ASAAS_SUBACCOUNT_ENCRYPTION_KEY");
       if (typeof row.encrypted_api_key !== "string" || !master) throw Object.assign(new Error("ASAAS_CREDENTIAL_NOT_CONFIGURED"), { code: "ASAAS_CREDENTIAL_NOT_CONFIGURED", httpStatus: null });

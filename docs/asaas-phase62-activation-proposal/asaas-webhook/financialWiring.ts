@@ -10,6 +10,7 @@ export const FINANCIAL_WEBHOOK_EXECUTION_ENABLED = true;
 export const FINANCIAL_OFFICIAL_READS_ENABLED = true;
 /** ShopDrive — Homologação Asaas: the only store and Sandbox subaccount the financial path accepts. */
 export const FINANCIAL_HOMOLOGATION_STORE = "323c7e89-7d28-492f-b3bc-be9f7f014bf0";
+/** Provider id of that subaccount (store_asaas_accounts.asaas_account_id), never the id of its local row. */
 export const FINANCIAL_HOMOLOGATION_ACCOUNT = "111ce0e7-8dd0-4348-97bd-4b25add64fb0";
 /** A request carrying this header is a manual recovery request and never reaches the webhook handlers. */
 export const FINANCIAL_RECOVERY_HEADER = "x-asaas-financial-recovery";
@@ -66,8 +67,8 @@ export function createFinancialWebhookDeps(
     const { data, error } = await client.from("store_asaas_accounts")
       .select("id,store_id,asaas_account_id,encrypted_api_key,creation_attempt_token")
       .eq("store_id", storeId).eq("environment", "sandbox").maybeSingle();
-    if (error || !data || data.id !== FINANCIAL_HOMOLOGATION_ACCOUNT || data.store_id !== FINANCIAL_HOMOLOGATION_STORE
-      || !data.asaas_account_id || typeof data.encrypted_api_key !== "string" || data.creation_attempt_token) {
+    if (error || !data || data.asaas_account_id !== FINANCIAL_HOMOLOGATION_ACCOUNT || data.store_id !== FINANCIAL_HOMOLOGATION_STORE
+      || typeof data.encrypted_api_key !== "string" || data.creation_attempt_token) {
       throw new Error("ASAAS_FINANCIAL_ACCOUNT_UNAVAILABLE");
     }
     let key = "";
@@ -82,10 +83,10 @@ export function createFinancialWebhookDeps(
   const deps: FinancialWebhookDeps = {
     findAccountByTokenHash: async (hash) => {
       const { data, error } = await client.from("store_asaas_accounts")
-        .select("id,store_id,webhook_token_hash")
+        .select("store_id,asaas_account_id,webhook_token_hash")
         .eq("environment", "sandbox").eq("webhook_token_hash", hash).maybeSingle();
       if (error) throw new Error("ASAAS_FINANCIAL_LOOKUP_FAILED");
-      if (!data || data.id !== FINANCIAL_HOMOLOGATION_ACCOUNT || data.store_id !== FINANCIAL_HOMOLOGATION_STORE
+      if (!data || data.asaas_account_id !== FINANCIAL_HOMOLOGATION_ACCOUNT || data.store_id !== FINANCIAL_HOMOLOGATION_STORE
         || typeof data.webhook_token_hash !== "string") return null;
       return { storeId: data.store_id, webhookTokenHash: data.webhook_token_hash };
     },

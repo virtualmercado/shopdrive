@@ -29,7 +29,7 @@ globalThis.fetch = async (input: Request | URL | string, init?: RequestInit) => 
   const json = (value: unknown) => new Response(JSON.stringify(value), { status: 200, headers: { "Content-Type": "application/json" } });
   if (url.pathname === "/rest/v1/store_asaas_accounts") {
     const row = url.searchParams.get("webhook_token_hash") === `eq.${hash}`
-      ? [{ id: FINANCIAL_HOMOLOGATION_ACCOUNT, store_id: STORE, webhook_token_hash: hash }] : [];
+      ? [{ id: "33333333-3333-4333-8333-333333333333", store_id: STORE, asaas_account_id: FINANCIAL_HOMOLOGATION_ACCOUNT, webhook_token_hash: hash }] : [];
     return json((req.headers.get("accept") ?? "").includes("vnd.pgrst.object") ? (row[0] ?? null) : row);
   }
   if (url.pathname.startsWith("/rest/v1/rpc/")) {

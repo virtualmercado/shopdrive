@@ -107,6 +107,64 @@ export function readBankSlip(raw: unknown): { identificationField: string | null
   return { identificationField: digits(row.identificationField, /^[0-9]{47,48}$/), barCode: digits(row.barCode, /^[0-9]{44}$/) };
 }
 
+const kind = (value: unknown) => value === null ? "null" : Array.isArray(value) ? "array" : typeof value;
+/** Length and character classes of a text, never its content. */
+const shape = (value: unknown) => typeof value === "string"
+  ? `${value.length}:${value.slice(0, 60).replace(/[a-z]/g, "a").replace(/[A-Z]/g, "A").replace(/[0-9]/g, "9")}` : kind(value);
+
+/**
+ * Diagnosis of GET /v3/payments?externalReference=...: which part of the answer the strict reading refuses.
+ * Field names, types, enumerations, amounts, dates and the payment id only; no payer data, description or link path.
+ */
+export function describePaymentList(list: unknown, reference: string, customer: string | null): Record<string, unknown> {
+  if (!list || typeof list !== "object" || Array.isArray(list)) return { page: kind(list) };
+  const page = list as Record<string, unknown>;
+  const data = Array.isArray(page.data) ? page.data : [];
+  const plain = (value: unknown) => typeof value === "number" || typeof value === "boolean" || value === null ? value : kind(value);
+  const enumText = (value: unknown) => typeof value === "string" && /^[A-Z_]{1,60}$/.test(value) ? value : shape(value);
+  const day = (value: unknown) => isDate(value) ? value : shape(value);
+  const link = (value: unknown) => {
+    if (typeof value !== "string") return kind(value);
+    let host: string | null = null;
+    try { host = new URL(value).host.slice(0, 80); } catch { host = null; }
+    return { accepted: PROVIDER_URL.test(value), length: value.length, host };
+  };
+  return {
+    page: Object.fromEntries(Object.keys(page).slice(0, 20).map((key) => [key, key === "data" ? kind(page[key]) : plain(page[key])])),
+    rows: data.length,
+    evidenceCount: readPaymentList(list, reference).count,
+    items: data.slice(0, 5).map((item) => {
+      if (!item || typeof item !== "object" || Array.isArray(item)) return { item: kind(item) };
+      const row = item as Record<string, unknown>;
+      return {
+        fields: Object.fromEntries(Object.keys(row).slice(0, 100).map((key) => [key, kind(row[key])])),
+        normalized: normalizeProviderPayment(row) !== null,
+        id: isPaymentId(row.id) ? row.id : shape(row.id),
+        referenceMatches: row.externalReference === reference,
+        customerMatches: customer !== null && row.customer === customer,
+        billingType: enumText(row.billingType), status: enumText(row.status), deleted: plain(row.deleted),
+        value: plain(row.value), valueAsMoney: toMoney(row.value), originalValue: plain(row.originalValue),
+        dueDate: day(row.dueDate), originalDueDate: day(row.originalDueDate),
+        invoiceUrl: link(row.invoiceUrl), bankSlipUrl: link(row.bankSlipUrl),
+      };
+    }),
+  };
+}
+
+/** Diagnosis of GET /v3/payments/{id}/identificationField: field names, types and digit counts, never the digits. */
+export function describeBankSlip(raw: unknown): Record<string, unknown> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { answer: kind(raw) };
+  const row = raw as Record<string, unknown>;
+  const digits = (value: unknown) => typeof value === "string"
+    ? { length: value.length, digits: value.replace(/[^0-9]/g, "").length, onlyDigitsSpacesDots: /^[0-9\s.]+$/.test(value) } : kind(value);
+  const accepted = readBankSlip(raw);
+  return {
+    fields: Object.fromEntries(Object.keys(row).slice(0, 20).map((key) => [key, kind(row[key])])),
+    identificationField: digits(row.identificationField), barCode: digits(row.barCode),
+    accepted: { identificationField: accepted.identificationField !== null, barCode: accepted.barCode !== null },
+  };
+}
+
 type Result = { status: number; body: Record<string, unknown> };
 export interface ChargeHttpDeps {
   getUserId: (bearer: string) => Promise<string | null>;
@@ -123,8 +181,9 @@ const FIELDS: Readonly<Record<string, readonly string[]>> = Object.freeze({
   recover: ["chargeId"],
   create: ["chargeId", "authorizationId"],
   reconcile: ["chargeId"],
+  diagnose: ["chargeId"],
 });
-const OK_STATES = new Set(["prepared", "reserved", "found", "authorized", "recovered", "linked", "existing"]);
+const OK_STATES = new Set(["prepared", "reserved", "found", "authorized", "recovered", "linked", "existing", "diagnosed"]);
 const refuse = (status: number, code: string): Result => ({ status, body: { ok: false, error: code } });
 
 export async function handleAsaasManageCharge(req: Request, deps: ChargeHttpDeps): Promise<Result> {

@@ -13,5 +13,7 @@ echo "== pure rules and HTTP entry =="
 deno test "${PERMS[@]}" asaas-manage-charge/charge_test.ts
 echo "== issue orchestration (simulated database and provider) =="
 deno test "${PERMS[@]}" asaas-manage-charge/operations_test.ts
+echo "== reconciliation-only window and read-only diagnosis (simulated) =="
+deno test "${PERMS[@]}" asaas-manage-charge/reconciliationOnly_test.ts
 echo "== entry point type-check (never executed) =="
 deno check --no-lock asaas-manage-charge/index.ts

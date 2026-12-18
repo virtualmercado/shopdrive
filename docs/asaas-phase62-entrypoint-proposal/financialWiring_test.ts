@@ -38,8 +38,8 @@ async function world(rpcAnswers: Record<string, unknown> = {}) {
   const otherHash = await hashWebhookAuthToken(OTHER_TOKEN);
   const encrypted = await encryptSubaccountApiKey(API_KEY, MASTER);
   const accounts = [
-    { id: FINANCIAL_HOMOLOGATION_ACCOUNT, store_id: FINANCIAL_HOMOLOGATION_STORE, environment: "sandbox", webhook_token_hash: hash,
-      asaas_account_id: "acc-synthetic", encrypted_api_key: encrypted, creation_attempt_token: null },
+    { id: "33333333-3333-4333-8333-333333333333", store_id: FINANCIAL_HOMOLOGATION_STORE, environment: "sandbox", webhook_token_hash: hash,
+      asaas_account_id: FINANCIAL_HOMOLOGATION_ACCOUNT, encrypted_api_key: encrypted, creation_attempt_token: null },
     { id: OTHER_ACCOUNT, store_id: OTHER_STORE, environment: "sandbox", webhook_token_hash: otherHash,
       asaas_account_id: "acc-other", encrypted_api_key: encrypted, creation_attempt_token: null },
   ];
