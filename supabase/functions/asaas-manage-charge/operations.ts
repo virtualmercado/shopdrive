@@ -5,7 +5,7 @@ import { CHARGE_PAYER, CHARGE_STORE, isDate, isMoney, isPaymentId, isUuid, readB
   serializeChargePayload, type ProviderPayment } from "./charge.ts";
 
 /** Opens the issue path. While false every action answers ASAAS_PHASE_63_NOT_AUTHORIZED and nothing is called. */
-export const CHARGE_EXTERNAL_EXECUTION_ENABLED = true;
+export const CHARGE_EXTERNAL_EXECUTION_ENABLED = false;
 /** The only Master allowed to operate the first issue (same controlled Master of the payer phase). */
 export const CHARGE_CONTROLLED_MASTER = "e599e99d-9156-4b8e-a5af-00b19ceec4c1";
 /** First issue: at most this many charges of the store may ever have started a send through this function. */
