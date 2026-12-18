@@ -14,7 +14,8 @@ const REFERENCE = /^sd_charge_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0
 const MONEY = /^[0-9]{1,8}\.[0-9]{2}$/;
 const DATE = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/;
 const CUSTOMER = /^cus_[A-Za-z0-9]+$/;
-const PAYMENT = /^pay_[A-Za-z0-9]{6,64}$/;
+// Opaque provider id: prefix, then 6 to 64 letters, digits or underscores (same rule as migration 0102). No segment is read.
+const PAYMENT = /^pay_[A-Za-z0-9_]{6,64}$/;
 const PROVIDER_URL = /^https:\/\/([a-z0-9-]+\.)*asaas\.com\/[\x21-\x7e]{1,250}$/;
 
 export const isUuid = (value: unknown): value is string => typeof value === "string" && UUID.test(value);

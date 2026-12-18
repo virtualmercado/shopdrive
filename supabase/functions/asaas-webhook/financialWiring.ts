@@ -30,7 +30,8 @@ export interface FinancialClient {
 }
 
 type Outcome = Record<string, unknown> | null;
-const PAYMENT_ID = /^pay_[A-Za-z0-9]{6,64}$/;
+// Opaque provider id: prefix, then 6 to 64 letters, digits or underscores (same rule as migration 0102). No segment is read.
+const PAYMENT_ID = /^pay_[A-Za-z0-9_]{6,64}$/;
 const DEFAULT_GATES: FinancialGates = Object.freeze({
   enabled: FINANCIAL_WEBHOOK_EXECUTION_ENABLED,
   officialReads: FINANCIAL_OFFICIAL_READS_ENABLED,

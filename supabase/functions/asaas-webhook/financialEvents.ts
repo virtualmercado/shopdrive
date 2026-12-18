@@ -19,7 +19,8 @@ export interface RefundEvidence {
   doneTotal: string | null;
 }
 
-const PAYMENT_ID = /^pay_[A-Za-z0-9]{6,64}$/;
+// Opaque provider id: prefix, then 6 to 64 letters, digits or underscores (same rule as migration 0102). No segment is read.
+const PAYMENT_ID = /^pay_[A-Za-z0-9_]{6,64}$/;
 const CUSTOMER_ID = /^cus_[A-Za-z0-9]{1,64}$/;
 const ENUM = /^[A-Z][A-Z0-9_]{0,59}$/;
 const DAY = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/;

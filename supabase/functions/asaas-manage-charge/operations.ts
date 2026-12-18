@@ -9,7 +9,7 @@ export const CHARGE_EXTERNAL_EXECUTION_ENABLED: boolean = false;
 /**
  * Reconciliation-only window, valid only while the switch above is false: the single charge named here may be
  * read, diagnosed and reconciled (GET only) by the controlled Master. Nothing can be created or sent.
- * Null closes it. Opened on 18/12/2026 for charge a598ee35-8502-4e5c-bbf8-3de97cc09072 and closed the same day.
+ * Null closes it. Opened twice on 18/12/2026 for charge a598ee35-8502-4e5c-bbf8-3de97cc09072 (diagnosis, then linking) and closed both times.
  */
 export const CHARGE_RECONCILIATION_ONLY: string | null = null;
 const RECONCILIATION_ACTIONS: readonly string[] = ["status", "diagnose", "reconcile"];
