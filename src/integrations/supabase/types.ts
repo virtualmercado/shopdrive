@@ -324,6 +324,79 @@ export type Database = {
           },
         ]
       }
+      asaas_charge_send_authorizations: {
+        Row: {
+          actor_id: string
+          attempt_token: string
+          authorized_by: string
+          consumed_at: string | null
+          created_at: string
+          due_date: string
+          enabled: boolean
+          environment: string
+          expires_at: string
+          external_reference: string
+          id: string
+          payload_hash: string
+          store_asaas_account_id: string
+          store_charge_id: string
+          store_id: string
+          value: number
+        }
+        ComputedFields: never
+        Insert: {
+          actor_id: string
+          attempt_token: string
+          authorized_by: string
+          consumed_at?: string | null
+          created_at?: string
+          due_date: string
+          enabled?: boolean
+          environment: string
+          expires_at: string
+          external_reference: string
+          id?: string
+          payload_hash: string
+          store_asaas_account_id: string
+          store_charge_id: string
+          store_id: string
+          value: number
+        }
+        Update: {
+          actor_id?: string
+          attempt_token?: string
+          authorized_by?: string
+          consumed_at?: string | null
+          created_at?: string
+          due_date?: string
+          enabled?: boolean
+          environment?: string
+          expires_at?: string
+          external_reference?: string
+          id?: string
+          payload_hash?: string
+          store_asaas_account_id?: string
+          store_charge_id?: string
+          store_id?: string
+          value?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "asaas_charge_send_auth_account_fkey"
+            columns: ["store_asaas_account_id", "store_id", "environment"]
+            isOneToOne: false
+            referencedRelation: "store_asaas_accounts"
+            referencedColumns: ["id", "store_id", "environment"]
+          },
+          {
+            foreignKeyName: "asaas_charge_send_authorizations_store_charge_id_fkey"
+            columns: ["store_charge_id"]
+            isOneToOne: false
+            referencedRelation: "store_charges"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       asaas_customer_send_authorizations: {
         Row: {
           actor_id: string
@@ -10121,6 +10194,20 @@ export type Database = {
         Args: { p_brand_account_id: string; p_template_id: string }
         Returns: undefined
       }
+      admin_authorize_asaas_charge_send: {
+        Args: {
+          p_account_id: string
+          p_actor_id: string
+          p_attempt_token: string
+          p_charge_id: string
+          p_environment: string
+          p_expires_at: string
+          p_external_reference: string
+          p_payload_hash: string
+          p_store_id: string
+        }
+        Returns: Json
+      }
       admin_authorize_asaas_customer_send: {
         Args: {
           p_account_id: string
@@ -10600,6 +10687,20 @@ export type Database = {
       }
       check_media_file_usage: { Args: { file_id: string }; Returns: boolean }
       check_order_rate_limit: { Args: { client_ip: string }; Returns: boolean }
+      claim_asaas_charge_send: {
+        Args: {
+          p_account_id: string
+          p_actor: string
+          p_attempt_token: string
+          p_authorization_id: string
+          p_charge_id: string
+          p_environment: string
+          p_external_reference: string
+          p_payload_hash: string
+          p_store_id: string
+        }
+        Returns: Json
+      }
       claim_asaas_customer_send: {
         Args: {
           p_account_id: string
@@ -10703,6 +10804,20 @@ export type Database = {
       }
       complement_template_data_impl: {
         Args: { p_template_id: string; p_user_id: string }
+        Returns: Json
+      }
+      complete_asaas_charge_send: {
+        Args: {
+          p_account_id: string
+          p_actor: string
+          p_attempt_token: string
+          p_charge_id: string
+          p_environment: string
+          p_external_reference: string
+          p_match_count: number
+          p_payment: Json
+          p_store_id: string
+        }
         Returns: Json
       }
       complete_asaas_customer_reservation: {
@@ -11251,6 +11366,17 @@ export type Database = {
         Returns: boolean
       }
       plan_rank: { Args: { _plan: string }; Returns: number }
+      prepare_asaas_homologation_order: {
+        Args: {
+          p_account_id: string
+          p_actor: string
+          p_customer_id: string
+          p_environment: string
+          p_store_id: string
+          p_total: number
+        }
+        Returns: Json
+      }
       prepare_my_marca_brand_account: {
         Args: { p_display_name?: string }
         Returns: Json
@@ -11309,6 +11435,44 @@ export type Database = {
         }
         Returns: Json
       }
+      record_asaas_charge_bank_slip: {
+        Args: {
+          p_account_id: string
+          p_actor: string
+          p_bank_slip_url: string
+          p_bar_code: string
+          p_charge_id: string
+          p_environment: string
+          p_identification_field: string
+          p_invoice_url: string
+          p_payment_id: string
+          p_store_id: string
+        }
+        Returns: Json
+      }
+      record_asaas_charge_rejected: {
+        Args: {
+          p_account_id: string
+          p_actor: string
+          p_attempt_token: string
+          p_charge_id: string
+          p_environment: string
+          p_http_status: number
+          p_store_id: string
+        }
+        Returns: Json
+      }
+      record_asaas_charge_unknown: {
+        Args: {
+          p_account_id: string
+          p_actor: string
+          p_attempt_token: string
+          p_charge_id: string
+          p_environment: string
+          p_store_id: string
+        }
+        Returns: Json
+      }
       record_asaas_customer_unknown: {
         Args: {
           p_account_id: string
@@ -11363,6 +11527,17 @@ export type Database = {
       }
       record_subscription_regularization_charge: {
         Args: { p_regularization_id: string; p_resource: Json }
+        Returns: Json
+      }
+      recover_asaas_charge_reservation: {
+        Args: {
+          p_account_id: string
+          p_actor: string
+          p_attempt_token: string
+          p_charge_id: string
+          p_environment: string
+          p_store_id: string
+        }
         Returns: Json
       }
       recover_asaas_financial_webhook_events: {
