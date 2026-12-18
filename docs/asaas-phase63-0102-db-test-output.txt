@@ -1,0 +1,48 @@
+ok   A01 before 0102: a payment with the earlier id format links
+ok   A02 before 0102: the same coherent payment with the new id format is refused as incomplete evidence (the real incident)
+ok   A03 before 0102: a notification carrying the new id format is refused and nothing is stored
+ok   A04 before 0102: an event stored without its payment keeps no payment id (held|INCOMPLETE_PAYLOAD)
+ok   B01 no nominal reference to the platform-managed roles, comments included
+ok   B02 only 2 constraint replacements and 4 function replacements: no transaction control, role, owner, grant, revoke, data statement, drop or creation of anything else
+ok   B03 each function text equals the applied migration text with the single pattern substitution
+ok   B04 pre-application conference: the structural rows hold on the replica (rows naming hosted data are conferred on the hosted database)
+ok   B05 one function would keep the earlier pattern: proposal refused (ASAAS_0102_FUNCTION_VERIFICATION_FAILED), full rollback
+ok   B06 one constraint would keep the earlier pattern: proposal refused (ASAAS_0102_CONSTRAINT_VERIFICATION_FAILED), full rollback
+ok   B07 a browser role would execute one of the functions: proposal refused (ASAAS_0102_FUNCTION_VERIFICATION_FAILED), full rollback
+ok   B08 a wider pattern than approved (any printable character): proposal refused (ASAAS_0102_FUNCTION_VERIFICATION_FAILED), full rollback
+ok   B09 an unexpected seventh object carrying the pattern: proposal refused (ASAAS_0102_PRESTATE_UNEXPECTED_PATTERN), full rollback
+ok   B10 the proposal applies in one transaction by the non-superuser owner
+ok   B11 every other function, constraint, trigger, table, column, index, policy, owner, privilege and every row is byte-identical; the four functions keep owner, privileges, SECURITY DEFINER and search_path
+ok   B12 the four functions and the two constraints carry the new pattern; the earlier one remains nowhere
+ok   B13 post-application conference: the structural rows hold on the replica
+ok   B14 applying it a second time is refused
+ok   B15 the inconclusive charge, the linked charge and the stored event are untouched by the application
+ok   B16 reversal (no new-format id stored yet) restores the exact earlier functions and constraints and nothing else
+ok   B17 and the proposal applies again from that state
+ok   C01 both constraints refuse 13 invalid ids (short, long, upper-case prefix, other separators, spaces, other characters, empty)
+ok   C02 both constraints accept the earlier format, the new format and the two length limits (6 and 64); probe rolled back
+ok   C03 reconciliation start, official state and notification storage refuse the same 13 invalid ids and store nothing
+ok   D01 after 0102 the inconclusive charge links with the very same evidence refused before: id stored as received, terms unchanged
+ok   D02 no new charge, order or issue authorization was created: one charge for the order, the one consumed authorization, one row with that payment id
+ok   D03 digitable line and bar code are stored for the new-format payment
+ok   D04 repeating the conclusion is idempotent; another id for the same charge is an identity conflict
+ok   D05 linking refuses every invalid id as incomplete evidence: never linked, never blocked
+ok   D06 and that same charge then links with a valid id of the earlier format
+ok   D07 the same new-format payment can never be linked to a second charge
+ok   D08 a blocked charge stays blocked
+ok   E01 the notification refused before 0102, delivered again by the provider with its original content, is stored with its payment id and processed
+ok   E02 a repeated delivery of the same event is a duplicate (idempotent)
+ok   E03 the same event id with other content is an identity conflict
+ok   E04 a confirmation event with the new-format id confirms the charge and records the paid amount
+ok   E05 official reconciliation (revision, official state) works with the new-format id
+ok   E06 a stale revision is still refused and an unknown new-format id is not linked
+ok   E07 the earlier id format keeps working through events and official reconciliation
+ok   E08 another store cannot start a reconciliation for that payment (isolation preserved)
+ok   E09 browser roles still cannot execute the replaced functions
+ok   F01 recovery never invents a payment for an event stored without one: its payment id and stored content stay empty and its hash is unchanged
+ok   F02 that event changes no charge; the charge state came only from authentic events and the official state (held|INCOMPLETE_PAYLOAD)
+ok   G01 once a new-format id is stored the reversal is refused and nothing changes
+ok   G02 after the whole flow every other object is still byte-identical
+ok   G03 no order had its status, payment status or payment means changed
+
+46/46 checks passed

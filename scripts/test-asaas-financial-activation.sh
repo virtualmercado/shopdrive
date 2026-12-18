@@ -26,3 +26,7 @@ echo "== webhook event update and widened inspection (new) =="
 deno test "${PERMS[@]}" asaas-manage-subaccount/asaasWebhookEvents_test.ts
 echo "== manual recovery header: browser preflight (new) =="
 deno test "${PERMS[@]}" asaas-webhook/financialRecoveryCors_test.ts
+echo "== payment id format, earlier and new (migration 0102) =="
+deno test "${PERMS[@]}" asaas-webhook/paymentIdFormat_test.ts asaas-webhook/financialAccountIdentity_test.ts
+echo "== financial handler, whole existing suite with the staged files =="
+deno test "${PERMS[@]}" asaas-webhook/financialWebhook_test.ts
