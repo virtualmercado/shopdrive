@@ -183,8 +183,9 @@ const FIELDS: Readonly<Record<string, readonly string[]>> = Object.freeze({
   create: ["chargeId", "authorizationId"],
   reconcile: ["chargeId"],
   diagnose: ["chargeId"],
+  simulate_confirm: ["chargeId"],
 });
-const OK_STATES = new Set(["prepared", "reserved", "found", "authorized", "recovered", "linked", "existing", "diagnosed"]);
+const OK_STATES = new Set(["prepared", "reserved", "found", "authorized", "recovered", "linked", "existing", "diagnosed", "confirmation_sent"]);
 const refuse = (status: number, code: string): Result => ({ status, body: { ok: false, error: code } });
 
 export async function handleAsaasManageCharge(req: Request, deps: ChargeHttpDeps): Promise<Result> {

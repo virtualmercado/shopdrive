@@ -12,6 +12,18 @@ export const CHARGE_EXTERNAL_EXECUTION_ENABLED: boolean = false;
  * Null closes it. Opened twice on 18/12/2026 for charge a598ee35-8502-4e5c-bbf8-3de97cc09072 (diagnosis, then linking) and closed both times.
  */
 export const CHARGE_RECONCILIATION_ONLY: string | null = null;
+/**
+ * Sandbox payment-simulation window, valid only while the issue switch is false: the controlled Master may read the
+ * single charge named here and ask the provider, once, to simulate the confirmation of its payment
+ * (POST /sandbox/payment/{id}/confirm, which exists only in Sandbox). No RPC runs and nothing else can be sent.
+ * Null closes it. Opened once on 19/12/2026 for charge a598ee35-8502-4e5c-bbf8-3de97cc09072 (one simulated confirmation, answered RECEIVED) and closed.
+ */
+export const CHARGE_SANDBOX_CONFIRMATION_ONLY: string | null = null;
+/** The only provider payment whose confirmation may be simulated, and the only non-GET path of that window. */
+export const CHARGE_SANDBOX_CONFIRMATION_PAYMENT = "pay_0_w36p161wtnsec9";
+export const CHARGE_SANDBOX_CONFIRMATION_PATH = `/sandbox/payment/${CHARGE_SANDBOX_CONFIRMATION_PAYMENT}/confirm`;
+export const CHARGE_SANDBOX_CONFIRMATION_BODY = "{}";
+const CONFIRMATION_ACTIONS: readonly string[] = ["status", "diagnose", "simulate_confirm"];
 const RECONCILIATION_ACTIONS: readonly string[] = ["status", "diagnose", "reconcile"];
 const RECONCILIATION_RPCS: readonly string[] = ["record_asaas_charge_unknown", "complete_asaas_charge_send", "record_asaas_charge_bank_slip",
   "recover_asaas_financial_webhook_events"];
@@ -34,6 +46,8 @@ export interface ChargeOperationDeps {
   enabled: () => boolean;
   /** Charge id while only its reconciliation is open; null or absent when the whole issue path is open. */
   reconcileOnly?: () => string | null;
+  /** Charge id while only the Sandbox payment simulation is open; null or absent otherwise. */
+  confirmOnly?: () => string | null;
   /** Validates Master, store, Sandbox and approved subaccount in the database; returns the subaccount row id. */
   scope: (actor: string) => Promise<string>;
   row: (chargeId: string) => Promise<ChargeRow | null>;
@@ -56,15 +70,19 @@ export function createChargeOperations(deps: ChargeOperationDeps) {
   const now = () => (deps.now ? deps.now() : Date.now());
   const gate = () => { if (!deps.enabled()) throw new Error("ASAAS_CHARGE_PHASE_NOT_AUTHORIZED"); };
   const only = () => (deps.reconcileOnly ? deps.reconcileOnly() : null);
+  const confirming = () => (deps.confirmOnly ? deps.confirmOnly() : null);
   const closed = () => new Error("ASAAS_CHARGE_PHASE_NOT_AUTHORIZED");
   const call = async (name: string, args: Record<string, unknown>, asUser = false) => {
     gate();
+    if (confirming() !== null) throw closed();
     if (only() !== null && (asUser || !RECONCILIATION_RPCS.includes(name))) throw closed();
     return await deps.rpc(name, args, asUser);
   };
   const transport = async (actor: string, account: string, method: "GET" | "POST", path: string, body?: string) => {
     gate();
-    if (only() !== null && method !== "GET") throw closed();
+    if (confirming() !== null) {
+      if (method !== "GET" && (path !== CHARGE_SANDBOX_CONFIRMATION_PATH || body !== CHARGE_SANDBOX_CONFIRMATION_BODY)) throw closed();
+    } else if (path === CHARGE_SANDBOX_CONFIRMATION_PATH || (only() !== null && method !== "GET")) throw closed();
     if (await deps.scope(actor) !== account) throw new Error("ASAAS_CHARGE_SCOPE_BLOCKED");
     gate();
     return await deps.transport(method, path, body);
@@ -79,8 +97,11 @@ export function createChargeOperations(deps: ChargeOperationDeps) {
     gate();
     if (input.environment !== "sandbox" || input.storeId !== CHARGE_STORE || !isUuid(actor)) throw new Error("ASAAS_CHARGE_SCOPE_BLOCKED");
     if (actor !== CHARGE_CONTROLLED_MASTER) throw new Error("ASAAS_CHARGE_CONTROLLED_SCOPE_BLOCKED");
+    const simulation = confirming();
+    if (simulation !== null ? (!CONFIRMATION_ACTIONS.includes(String(input.action)) || input.chargeId !== simulation)
+      : input.action === "simulate_confirm") throw closed();
     const restricted = only();
-    if (restricted !== null && (!RECONCILIATION_ACTIONS.includes(String(input.action)) || input.chargeId !== restricted)) throw closed();
+    if (simulation === null && restricted !== null && (!RECONCILIATION_ACTIONS.includes(String(input.action)) || input.chargeId !== restricted)) throw closed();
     if (input.payloadHash !== undefined || input.payload_hash !== undefined) throw new Error("ASAAS_CHARGE_CLIENT_HASH_BLOCKED");
     const account = await deps.scope(actor);
     const base = { p_actor: actor, p_store_id: CHARGE_STORE, p_environment: "sandbox", p_account_id: account };
@@ -114,6 +135,32 @@ export function createChargeOperations(deps: ChargeOperationDeps) {
       return { state: "diagnosed", chargeId: row.id, reservationState: row.state,
         list: list.failed ? { unavailable: list.failed } : describePaymentList(list.body, row.reference, row.payerProviderId),
         bankSlip: slip === null ? null : slip.failed ? { unavailable: slip.failed } : describeBankSlip(slip.body) };
+    }
+    if (input.action === "simulate_confirm") {
+      // Sandbox only. Nothing is written here: the charge changes only through the authentic webhook and its official read.
+      if (simulation !== row.id || row.state !== "linked" || row.paymentId !== CHARGE_SANDBOX_CONFIRMATION_PAYMENT
+        || row.status !== "pending" || row.providerStatus !== "PENDING") return { state: "confirmation_not_applicable", chargeId: row.id };
+      let before: Record<string, unknown>;
+      try { before = await transport(actor, account, "GET", `/payments/${row.paymentId}`); }
+      catch { return { state: "preflight_unavailable", chargeId: row.id }; }
+      const official = normalizeProviderPayment(before);
+      // One simulation, ever: only a payment the provider still shows as pending is confirmed.
+      if (!official || official.id !== row.paymentId || official.externalReference !== row.reference || official.billingType !== "BOLETO"
+        || official.deleted || official.status !== "PENDING" || official.value !== row.value) {
+        return { state: "confirmation_not_applicable", chargeId: row.id, providerStatus: official?.status ?? null };
+      }
+      let response: Record<string, unknown>;
+      try { response = await transport(actor, account, "POST", CHARGE_SANDBOX_CONFIRMATION_PATH, CHARGE_SANDBOX_CONFIRMATION_BODY); }
+      catch (caught) {
+        const failed = failure(caught);
+        // Only a validation refusal proves that nothing changed. Anything else is inconclusive and is never sent again.
+        return { state: failed.code === "ASAAS_VALIDATION_ERROR" && failed.httpStatus === 400 ? "provider_rejected" : "confirmation_unknown",
+          chargeId: row.id, failure: failed };
+      }
+      const after = normalizeProviderPayment(response);
+      const same = after !== null && after.id === row.paymentId && after.externalReference === row.reference;
+      return { state: "confirmation_sent", chargeId: row.id, paymentId: row.paymentId, answerRecognized: same,
+        providerStatus: same ? after.status : null, value: same ? after.value : null };
     }
     const identity = { ...base, p_charge_id: row.id, p_attempt_token: row.token, p_external_reference: row.reference };
 
