@@ -23,8 +23,8 @@ SCOPE = f"'{STORE}','sandbox','{ACC}'"
 T, AT = 'public.store_charges', 'public.checkout_payment_attempts'
 HOSTED = {'claim_checkout_payment': '818644d27aa7d2f5f648f51c622fe160', 'reserve_asaas_charge': 'f553768beea2b8da801b66ddb745bc81',
           'claim_asaas_charge_send': 'd424046dbf1fc9bae2c57e29c87245c9', 'apply_checkout_payment_result': 'df948adf25a5d2449bb46088006200e8',
-          'record_checkout_payment_result': '9755a97cca6cf73fafa7872b898d3c9a'}
-THREE = "'claim_checkout_payment','reserve_asaas_charge','claim_asaas_charge_send'"
+          'record_checkout_payment_result': '9755a97cca6cf73fafa7872b898d3c9a', 'expire_abandoned_checkout_attempts': '96b7534350a62cea36480b20537bc147'}
+THREE = "'claim_checkout_payment','reserve_asaas_charge','claim_asaas_charge_send','expire_abandoned_checkout_attempts'"   # the replaced functions (four since the refinement)
 FOUR = THREE + ",'claim_order_legacy_gateway_issue'"
 CONFLICT = 'order_gateway_conflict'
 ERRS = []
@@ -58,8 +58,10 @@ def claim_q(o, method='pix', gateway='mercadopago', user=STORE, token=None, stat
     return (f"SELECT public.claim_checkout_payment('{o}'::uuid, {'NULL' if user is None else chr(39) + user + chr(39)}::uuid, "
             f"{'NULL' if token is None else chr(39) + token + chr(39)}::text, '{method}', '{gateway}', {str(status).lower()});")
 def claim(o, **k): return out(svc(claim_q(o, **k)))
-def gate_q(o, gw='mercadopago_boleto'): return f"SELECT public.claim_order_legacy_gateway_issue('{o}'::uuid, '{gw}');"
-def gate(o, gw='mercadopago_boleto'): return out(svc(gate_q(o, gw)))
+def gate_q(o, gw='mercadopago_boleto', user=STORE, token=None):
+    return (f"SELECT public.claim_order_legacy_gateway_issue('{o}'::uuid, {'NULL' if user is None else chr(39) + user + chr(39)}::uuid, "
+            f"{'NULL' if token is None else chr(39) + token + chr(39)}::text, '{gw}');")
+def gate(o, gw='mercadopago_boleto', **k): return out(svc(gate_q(o, gw, **k)))
 def attempts(o, cols='count(*)'): return su(f"SELECT {cols} FROM {AT} WHERE order_id = '{o}';")
 def charges(o): return su(f"SELECT count(*) FROM {T} WHERE order_id = '{o}';")
 def attempt(o, state, token='x' * 64, gateway=None):
@@ -122,9 +124,12 @@ def setup():
            grab('0072_checkout_payment_recovery_guards.sql', 'CREATE OR REPLACE FUNCTION public.claim_checkout_payment(', 'END $$;'),
            grab('0070_secure_checkout_attempts.sql', 'CREATE FUNCTION public.record_checkout_payment_result(', 'TO service_role;'),
            grab('0070_secure_checkout_attempts.sql', 'CREATE FUNCTION public.apply_checkout_payment_result(', 'TO service_role;')]
+    su("ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS card_payment_id text, ADD COLUMN IF NOT EXISTS pix_payment_id uuid;")
+    fns.append(grab('0073_expire_abandoned_checkout_attempts.sql', 'CREATE FUNCTION public.expire_abandoned_checkout_attempts(', 'TO service_role;'))   # existing hourly job
+    fns.append(grab('0070_secure_checkout_attempts.sql', 'CREATE FUNCTION public.guard_checkout_payment_stock()', 'guard_checkout_payment_stock();'))   # existing order guard (function and trigger)
     su('\n'.join(fns))
     su(f"""DO $$ DECLARE r record; BEGIN
-        FOR r IN SELECT p.oid::regprocedure AS sig FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname ~ 'checkout_payment' LOOP
+        FOR r IN SELECT p.oid::regprocedure AS sig FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname ~ 'checkout_(payment|attempts)' LOOP
           EXECUTE format('ALTER FUNCTION %s OWNER TO {owner}', r.sig); END LOOP;
         FOR r IN SELECT c.oid::regclass AS t FROM pg_class c WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'r'
                  AND c.relname IN ('orders','checkout_payment_attempts','pix_payments','boleto_payments','order_stock_movements') LOOP
@@ -139,22 +144,23 @@ def main():
 
     # ---------------- A. Replica fidelity, proposal text, conferences, fail-closed ----------------
     live = dict(x.split(':') for x in md5s(','.join("'" + k + "'" for k in HOSTED)).split(','))
-    record(live == HOSTED, 'A01 the five replica functions (checkout claim/record/apply, Asaas reserve/send claim) have the exact bodies read on the hosted database', live)
+    record(live == HOSTED, 'A01 the six replica functions (checkout claim/record/apply, abandoned-attempt expiration, Asaas reserve/send claim) have the exact bodies read on the hosted database', live)
     outside = h.re.sub(r'\$\$.*?\$\$', '', code, flags=h.re.S)
     record(not h.re.search(r'sandbox_exec|nkoogfznnqlnragbauez', text + ROLLBACK.read_text() + PRE.read_text() + POST.read_text(), h.re.I)
            and not h.re.search(r'^\s*(BEGIN|COMMIT|ROLLBACK|START TRANSACTION|SAVEPOINT)\s*;|ALTER\s+(DATABASE|SYSTEM|ROLE|DEFAULT|TABLE|FUNCTION)|\bOWNER\s+TO\b|SET\s+(LOCAL\s+)?ROLE\s|SESSION\s+AUTHORIZATION|DISABLE\s+TRIGGER', code, h.re.I | h.re.M)
            and not h.re.search(r'\b(INSERT\s+INTO|UPDATE\s+public|DELETE\s+FROM|TRUNCATE|DROP\s|CREATE\s+(TABLE|TRIGGER|POLICY|INDEX))', outside, h.re.I)
-           and len(h.re.findall(r'CREATE OR REPLACE FUNCTION', outside)) == 3 and len(h.re.findall(r'CREATE FUNCTION', outside)) == 1
+           and len(h.re.findall(r'CREATE OR REPLACE FUNCTION', outside)) == 4 and len(h.re.findall(r'CREATE FUNCTION', outside)) == 1
            and len(h.re.findall(r'\bGRANT\b', outside)) == 1 and len(h.re.findall(r'\bREVOKE\b', outside)) == 1,
-           'A02 only 3 function replacements and 1 new function with its own revoke/grant: no table, column, constraint, trigger, policy, data statement, role or owner change')
+           'A02 only 4 function replacements and 1 new function with its own revoke/grant: no table, column, constraint, trigger, policy, data statement, role or owner change')
     same = True
     for name, src, start, end in (('claim_checkout_payment', '0072_checkout_payment_recovery_guards.sql', 'CREATE OR REPLACE FUNCTION public.claim_checkout_payment(', 'END $$;'),
                                   ('reserve_asaas_charge', '0098_asaas_phase61_charge_reservation.sql', 'CREATE OR REPLACE FUNCTION public.reserve_asaas_charge(', 'END; $$;'),
-                                  ('claim_asaas_charge_send', '0101_asaas_phase63_charge_issue.sql', 'CREATE FUNCTION public.claim_asaas_charge_send(', 'END; $$;')):
+                                  ('claim_asaas_charge_send', '0101_asaas_phase63_charge_issue.sql', 'CREATE FUNCTION public.claim_asaas_charge_send(', 'END; $$;'),
+                                  ('expire_abandoned_checkout_attempts', '0073_expire_abandoned_checkout_attempts.sql', 'CREATE FUNCTION public.expire_abandoned_checkout_attempts(', 'END $$;')):
         old = grab(src, start, end).splitlines(); a = text.index(f'CREATE OR REPLACE FUNCTION public.{name}('); new = text[a:text.index(end, a) + len(end)].splitlines()
         removed = [l for l in old[1:] if l not in new]; added = [l for l in new[1:] if l not in old]
         same = same and len(removed) <= 5 and len(added) <= 8 and all(('0103' in l or 'pg_advisory_xact_lock' in l or CONFLICT in l or 'store_charges c' in l or 'END IF;' in l
-                                                                        or 'x.order_id' in l or 't.order_id' in l or 'included)' in l or 'emitida' in l or 'Tentativas' in l) for l in added)
+                                                                        or 'x.order_id' in l or 't.order_id' in l or 'gateway IS NULL' in l or 'desses dois meios' in l or 'included)' in l or 'emitida' in l or 'Tentativas' in l) for l in added)
     record(same, 'A03 each replaced function is the applied migration text plus only the marked 0103 lines (lock, refusal, state-independent conflict)')
     rc, bad, n, err = h.conference(PRE)
     record(rc == 0 and n == 9 and not ({'P01', 'P02', 'P03', 'P04', 'P05', 'P08'} & set(bad)),
@@ -175,8 +181,8 @@ def main():
     variant('A06 an order already has an Asaas charge and a checkout attempt', 'ASAAS_0103_PREEXISTING_GATEWAY_CONFLICT',
             tamper=lambda: attempt(dual_o, 'ready'), undo=lambda: su(f"DELETE FROM {AT} WHERE order_id = '{dual_o}';"))
     variant('A07 signed-in users would execute the legacy claim', 'ASAAS_0103_GATE_FUNCTION_NOT_SAFE',
-            text.replace('REVOKE ALL ON FUNCTION public.claim_order_legacy_gateway_issue(uuid, text) FROM PUBLIC, anon, authenticated;',
-                         'REVOKE ALL ON FUNCTION public.claim_order_legacy_gateway_issue(uuid, text) FROM PUBLIC, anon;'))
+            text.replace('REVOKE ALL ON FUNCTION public.claim_order_legacy_gateway_issue(uuid, uuid, text, text) FROM PUBLIC, anon, authenticated;',
+                         'REVOKE ALL ON FUNCTION public.claim_order_legacy_gateway_issue(uuid, uuid, text, text) FROM PUBLIC, anon;'))
     variant('A08 the Asaas reservation would not take the per-order lock', 'ASAAS_0103_FUNCTION_NOT_AS_EXPECTED',
             text.replace("  PERFORM pg_advisory_xact_lock(hashtextextended(p_order_id::text, 0));\n\n  -- FOR UPDATE", "\n  -- FOR UPDATE"))
     # The gap that exists today, reproduced before applying: the checkout authorizes a send for an order reserved by Asaas.
@@ -229,10 +235,10 @@ def main():
     got = {}
     for gw in ('mercadopago_boleto', 'infinitepay'):
         o = order(method=None); row = one(f"SELECT md5(row_to_json(x)::text) FROM public.orders x WHERE id = '{o}';")
-        g = gate(o, gw); got[gw] = (g.get('state'), attempts(o, "concat_ws('|', state, gateway IS NULL, external_payment_id IS NULL, intent IS NULL, length(token_hash))"),
+        g = gate(o, gw); got[gw] = (g.get('state'), attempts(o, "concat_ws('|', state, gateway = '" + gw + "', external_payment_id IS NULL, intent IS NULL, length(token_hash))"),
                                      one(f"SELECT md5(row_to_json(x)::text) FROM public.orders x WHERE id = '{o}';") == row, reserve(o).get('state'), charges(o))
     record(all(v == ('clear', 'ready|t|t|t|64', True, 'payment_conflict', '0') for v in got.values()),
-           'C04 order without attempt claimed for the legacy boleto or InfinitePay: a reservation is persisted before any send (order row unchanged) and Asaas is refused afterwards', got)
+           'C04 order without attempt claimed for the legacy boleto or InfinitePay: a reservation marked for that gateway is persisted before any send (order row unchanged) and Asaas is refused afterwards', got)
     o = order(); r = reserve(o); c = r['chargeId']; a = js(i.authorize(c)); attempt(o, 'rejected')
     s = i.claim(c, a['authorizationId'])
     record(s.get('state') == 'payment_conflict' and i.ch(c) == 'reserved|creating'
@@ -305,9 +311,9 @@ def main():
     o = order(method='cartao_credito', guest=True, assoc=False); tk = hashlib.sha256(b'guest-two').hexdigest(); attempt(o, 'ready', tk)
     g = claim(o, method='cartao_credito', user=None, token=tk); bad = svc(claim_q(o, method='cartao_credito', user=None, token='0' * 64))
     record(g.get('charge') is True and bad.returncode != 0 and 'autorizado' in bad.stderr, 'E03 visitor order without Asaas: the capability token still authorizes the card payment and a wrong token is still refused', (g, bad.stderr[-150:]))
-    o = order(method='boleto', guest=True, assoc=False); attempt(o, 'ready', tk[::-1]); before = attempts(o, 'md5(row_to_json(checkout_payment_attempts)::text)')
-    record(gate(o).get('state') == 'clear' and gate(o).get('state') == 'clear' and attempts(o, 'md5(row_to_json(checkout_payment_attempts)::text)') == before and attempts(o) == '1',
-           'E04 checkout order claimed for the legacy boleto, twice: allowed, its existing attempt is reused untouched and nothing is duplicated')
+    o = order(method='boleto', guest=True, assoc=False); attempt(o, 'ready', tk[::-1]); KEEP = "concat_ws('|', id, token_hash, store_owner_id, customer_id IS NULL, intent IS NULL, external_payment_id IS NULL, expires_at)"; before = attempts(o, KEEP)
+    record(gate(o).get('state') == 'clear' and gate(o).get('state') == 'clear' and attempts(o, KEEP) == before and attempts(o) == '1' and attempts(o, "state || '|' || gateway") == 'ready|mercadopago_boleto',
+           'E04 checkout order claimed for the legacy boleto, twice: allowed both times, its existing attempt is reused (same row, token and content, now marked with that gateway, state unchanged) and nothing is duplicated')
     record(gate(o, 'asaas').get('state') == 'invalid_input' and gate('00000000-0000-4000-8000-000000000000').get('state') == 'not_found'
            and all(x.returncode != 0 and 'permission denied' in x.stderr for x in (run('authenticator', 'SET ROLE anon; ' + gate_q(o)), run('authenticator', 'SET ROLE authenticated; ' + gate_q(o)),
                                                                                     run('authenticator', 'SET ROLE anon; ' + claim_q(o)), run('authenticator', 'SET ROLE authenticated; ' + reserve_q(o)))),
@@ -319,6 +325,67 @@ def main():
            and one("SELECT string_agg(DISTINCT concat_ws('|', o.status, o.payment_status), ',') FROM public.orders o JOIN public.store_charges c ON c.order_id = o.id;") == 'pending|pending',
            'E07 across the whole run the only orders on both sides are the two forced by fixture (B13, C05); no function changed the status or payment status of an order with an Asaas charge')
 
+    # ---------------- G. Refinement: InfinitePay authorization, legitimate attempts and recovery ----------------
+    KEEP = "md5(row_to_json(checkout_payment_attempts)::text)"
+    def sha(s): return hashlib.sha256(s.encode()).hexdigest()
+    CUSTOMER, STRANGER = STORE2, '99999999-9999-4999-8999-999999999999'
+    def guest_order(tok, method='pix', state='ready'):
+        o = order(method=method, guest=True, assoc=False); attempt(o, state, sha(tok)); return o
+    o = guest_order('visitor-one'); other = guest_order('visitor-two'); before = attempts(o, KEEP)
+    bad = [gate(o, 'infinitepay', user=None, token=None), gate(o, 'infinitepay', user=None, token='0' * 64), gate(o, 'infinitepay', user=None, token=sha('visitor-two')),
+           gate(o, 'infinitepay', user=None, token='visitor-one'), gate(o, 'infinitepay', user=STRANGER), gate(o, 'infinitepay', user=CUSTOMER)]
+    record(all(b.get('state') == 'not_authorized' for b in bad) and attempts(o, KEEP) == before and attempts(other, "concat_ws('|', state, gateway IS NULL)") == 'ready|t',
+           'G01 visitor order, InfinitePay: order id alone, wrong token, token of another order, raw token instead of its hash, unrelated signed-in user and another store owner are all refused; nothing is marked', bad)
+    ok = gate(o, 'infinitepay', user=None, token=sha('visitor-one')); again = gate(o, 'infinitepay', user=None, token=sha('visitor-one'))
+    record(ok.get('state') == 'clear' and again.get('state') == 'clear' and attempts(o) == '1' and attempts(o, "concat_ws('|', state, gateway, token_hash)") == 'ready|infinitepay|' + sha('visitor-one')
+           and reserve(o).get('state') in ('payment_conflict', 'payer_not_found', 'not_found', 'association_required') and charges(o) == '0',
+           'G02 visitor with the capability bound to the order: authorized without any account, the reservation is marked for InfinitePay; a retry after a failed link is authorized again on the same single record', (ok, again, reserve(o)))
+    o = guest_order('visitor-old'); fixture(f"UPDATE {AT} SET expires_at = now() - interval '1 minute' WHERE order_id = '{o}';"); before = attempts(o, KEEP)
+    o2 = order(method='pix', guest=True, assoc=False)
+    r1, r2 = gate(o, 'infinitepay', user=None, token=sha('visitor-old')), gate(o2, 'infinitepay', user=None, token=sha('visitor-old'))
+    record(r1.get('state') == 'not_authorized' and r2.get('state') == 'not_authorized' and attempts(o, KEEP) == before and attempts(o2) == '0',
+           'G03 expired capability, or a visitor order that has no capability at all: refused, and no reservation record is created for it', (r1, r2))
+    got = {}
+    for who, uid in (('customer', CUSTOMER), ('store owner', STORE), ('administrator', MASTER), ('unrelated user', STRANGER), ('no identity', None)):
+        o = order(method='cartao_credito', assoc=False); fixture(f"UPDATE public.orders SET customer_id = '{CUSTOMER}' WHERE id = '{o}';")
+        got[who] = (gate(o, 'infinitepay', user=uid).get('state'), attempts(o, "count(*) || '|' || coalesce(max(state || '|' || gateway), '')"))
+    record(got == {'customer': ('clear', '1|ready|infinitepay'), 'store owner': ('clear', '1|ready|infinitepay'), 'administrator': ('clear', '1|ready|infinitepay'),
+                   'unrelated user': ('not_authorized', '0|'), 'no identity': ('not_authorized', '0|')},
+           'G04 signed-in order, InfinitePay: its customer, the store owner and an administrator are authorized; an unrelated user or no identity is refused and nothing is created', got)
+    o, c = charge_in('linked'); before = p2.one(c)
+    r1, r2 = gate(o, 'infinitepay', user=STRANGER), gate(o, 'infinitepay', user=None, token='0' * 64)
+    record(r1.get('state') == 'not_authorized' and r2.get('state') == 'not_authorized' and gate(o, 'infinitepay').get('state') == 'gateway_conflict' and attempts(o) == '0' and p2.one(c) == before,
+           'G05 an unauthorized caller learns nothing about an Asaas charge (refused as unauthorized, not as conflict); the authorized caller gets the conflict and nothing is sent or written', (r1, r2))
+    got = {}
+    for st in ('submitting', 'unknown', 'pending', 'approved', 'rejected', 'cancelled', 'expired'):
+        o = order(method='pix', assoc=False); attempt(o, st, gateway='mercadopago'); before = attempts(o, KEEP)
+        got[st] = (gate(o, 'infinitepay').get('state'), gate(o).get('state'), attempts(o, KEEP) == before)
+    o = order(method='pix', assoc=False); g1 = gate(o, 'infinitepay'); cross = gate(o); pix = svc(claim_q(o))
+    record(all(v == ('gateway_conflict', 'gateway_conflict', True) for v in got.values()) and g1.get('state') == 'clear' and cross.get('state') == 'gateway_conflict'
+           and pix.returncode != 0 and 'Gateway do pedido' in pix.stderr and attempts(o, "state || '|' || gateway") == 'ready|infinitepay',
+           'G06 a record already handed to one gateway is never handed to another: PIX/card attempts in 7 states refuse both legacy gateways untouched, and an InfinitePay order refuses the boleto and the checkout PIX', (got, cross, pix.stderr[-120:]))
+    abandoned, claimed, boleto = guest_order('left'), guest_order('paid-link'), guest_order('boleto-guest', method='boleto')
+    c1, c2 = gate(claimed, 'infinitepay', user=None, token=sha('paid-link')), gate(boleto)
+    fixture(f"UPDATE {AT} SET intent = '{{}}'::jsonb, expires_at = now() - interval '1 hour' WHERE order_id IN ('{abandoned}','{claimed}','{boleto}');")
+    n = su("SELECT public.expire_abandoned_checkout_attempts(200);")
+    st = {k: one(f"SELECT concat_ws('|', o.status, o.payment_status, a.state) FROM public.orders o JOIN {AT} a ON a.order_id = o.id WHERE o.id = '{v}';") for k, v in (('abandoned', abandoned), ('claimed', claimed), ('boleto', boleto))}
+    record(c1.get('state') == 'clear' and c2.get('state') == 'clear' and n == '1' and st == {'abandoned': 'cancelled|expired|expired', 'claimed': 'pending|pending|ready', 'boleto': 'pending|pending|ready'},
+           'G07 abandoned-attempt expiration (existing hourly job): a never-sent attempt is still closed after its window, while an order handed to InfinitePay or to the boleto stays open exactly as such orders do today', (n, st))
+    held = order(method='pix', assoc=False); attempt(held, 'unknown', gateway='mercadopago')
+    blocked = svc(f"UPDATE public.orders SET status = 'cancelled' WHERE id = '{held}';")
+    ok1 = su(f"UPDATE public.orders SET status = 'cancelled' WHERE id = '{claimed}' RETURNING status;"); ok2 = su(f"UPDATE public.orders SET status = 'confirmed', payment_status = 'approved' WHERE id = '{boleto}' RETURNING status;")
+    record(blocked.returncode != 0 and 'Reconcilie' in blocked.stderr and ok1 == 'cancelled' and ok2 == 'confirmed',
+           'G10 existing order guard: an inconclusive PIX still blocks cancellation, while an order handed to InfinitePay or to the boleto can still be cancelled or confirmed by the store as today', (blocked.stderr[-120:], ok1, ok2))
+    o = order(method='pix', assoc=False); attempt(o, 'unknown', gateway='mercadopago'); su(f"UPDATE {AT} SET external_payment_id = '777' WHERE order_id = '{o}';")
+    s = claim(o, status=True); s2 = claim(o)
+    pr = svc(f"SELECT public.record_checkout_payment_result('{o}','approved','777'); SELECT public.apply_checkout_payment_result('{o}');")
+    final = one(f"SELECT concat_ws('|', status, payment_status) FROM public.orders WHERE id = '{o}';")
+    record(s.get('charge') is False and s2.get('charge') is False and pr.returncode == 0 and final == 'confirmed|approved',
+           'G08 recovery of the existing gateways after 0103: an inconclusive PIX is still consulted without a new send and its confirmed result is still applied to the order', (s, s2, pr.stderr[-200:], final))
+    g = guest_order('card-guest', method='cartao_credito'); cg = claim(g, method='cartao_credito', user=None, token=sha('card-guest')); cg2 = claim(g, method='cartao_credito', user=None, token=sha('card-guest'))
+    record(cg.get('state') == 'submitting' and cg.get('charge') is True and cg2.get('charge') is False,
+           'G09 legitimate visitor attempt of the existing gateways: first click authorized to send, second click never sends again', (cg, cg2))
+
     # ---------------- F. Reversal ----------------
     pr = h.runtext(PG, ROLLBACK.read_text())
     record(pr.returncode != 0 and 'ASAAS_0103_ROLLBACK_WITH_OPEN_RESERVATION' in pr.stderr and 'afa0709d' in md5s(THREE), 'F01 the reversal is refused while an Asaas reservation is open or being sent', pr.stderr[-200:])
@@ -326,7 +393,7 @@ def main():
     data = one(f"SELECT md5(concat_ws('#', (SELECT string_agg(row_to_json(c)::text, ',' ORDER BY id) FROM {T} c), (SELECT string_agg(row_to_json(a)::text, ',' ORDER BY id) FROM {AT} a), (SELECT string_agg(row_to_json(o)::text, ',' ORDER BY id) FROM public.orders o)));")
     pr = h.runtext(PG, ROLLBACK.read_text())
     live = dict(x.split(':') for x in md5s(THREE).split(','))
-    record(pr.returncode == 0 and all(live[k] == HOSTED[k] for k in live) and su("SELECT to_regprocedure('public.claim_order_legacy_gateway_issue(uuid,text)') IS NULL;") == 't'
+    record(pr.returncode == 0 and all(live[k] == HOSTED[k] for k in live) and su("SELECT to_regprocedure('public.claim_order_legacy_gateway_issue(uuid,uuid,text,text)') IS NULL;") == 't'
            and su(OTHERS) == others and su(META) == meta and su(p2.STRUCT) == struct
            and one(f"SELECT md5(concat_ws('#', (SELECT string_agg(row_to_json(c)::text, ',' ORDER BY id) FROM {T} c), (SELECT string_agg(row_to_json(a)::text, ',' ORDER BY id) FROM {AT} a), (SELECT string_agg(row_to_json(o)::text, ',' ORDER BY id) FROM public.orders o)));") == data,
            'F02 manual reversal: the three functions return byte-identical to the homologated bodies, the new function is removed, every other object and all data are unchanged', (pr.stderr[-300:], live))

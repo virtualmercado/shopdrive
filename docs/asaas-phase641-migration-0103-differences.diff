@@ -1,61 +1,5 @@
-diff --git a/supabase/functions/generate-boleto/index.ts b/docs/asaas-phase641-proposal/generate-boleto/index.ts
-index 7611706b..06936143 100644
---- a/supabase/functions/generate-boleto/index.ts
-+++ b/docs/asaas-phase641-proposal/generate-boleto/index.ts
-@@ -1,6 +1,7 @@
- import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
- import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
- import { resolveOrderChargeAmount } from "../_shared/authorization.ts";
-+import { GATEWAY_CONFLICT_MESSAGE, legacyGatewayIssueAllowed } from "../_shared/orderGatewayExclusivity.ts";
- 
- const corsHeaders = {
-   "Access-Control-Allow-Origin": "*",
-@@ -194,6 +195,15 @@ serve(async (req) => {
-       );
-     }
- 
-+    // Asaas x existing gateways (migration 0103): the order is claimed for this gateway, under the shared per-order
-+    // lock, before anything is sent. An order that has an Asaas charge, or any failure here, sends nothing.
-+    if (!(await legacyGatewayIssueAllowed(supabase, orderId, "mercadopago_boleto"))) {
-+      return new Response(
-+        JSON.stringify({ error: GATEWAY_CONFLICT_MESSAGE }),
-+        { status: 409, headers: { ...corsHeaders, "Content-Type": "application/json" } },
-+      );
-+    }
-+
-     // Calculate expiration date (2 business days from now)
-     const expiresAt = addBusinessDays(new Date(), 2);
-     expiresAt.setHours(23, 59, 59, 999);
-diff --git a/supabase/functions/create-infinitepay-checkout/index.ts b/docs/asaas-phase641-proposal/create-infinitepay-checkout/index.ts
-index 074e0981..5e5438eb 100644
---- a/supabase/functions/create-infinitepay-checkout/index.ts
-+++ b/docs/asaas-phase641-proposal/create-infinitepay-checkout/index.ts
-@@ -2,6 +2,7 @@
- // Docs: https://www.infinitepay.io/checkout-documentacao
- import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
- import { buildCheckoutItemsFromOrder } from "../_shared/authorization.ts";
-+import { GATEWAY_CONFLICT_MESSAGE, legacyGatewayIssueAllowed } from "../_shared/orderGatewayExclusivity.ts";
- 
- const corsHeaders = {
-   "Access-Control-Allow-Origin": "*",
-@@ -132,6 +133,15 @@ Deno.serve(async (req) => {
-       } catch { safeRedirect = null; }
-     }
- 
-+    // Asaas x existing gateways (migration 0103): the order is claimed for this gateway, under the shared per-order
-+    // lock, before anything is sent. An order that has an Asaas charge, or any failure here, sends nothing.
-+    if (!(await legacyGatewayIssueAllowed(supabase, order.id, "infinitepay"))) {
-+      return new Response(
-+        JSON.stringify({ error: GATEWAY_CONFLICT_MESSAGE }),
-+        { status: 409, headers: { ...corsHeaders, "Content-Type": "application/json" } },
-+      );
-+    }
-+
-     const payload: Record<string, unknown> = {
-       handle,
-       items,
---- aplicada: claim_checkout_payment (0072 -> 0103)
-+++ proposta: claim_checkout_payment (0072 -> 0103)
+--- 0072_checkout_payment_recovery_guards.sql (aplicada) claim_checkout_payment
++++ 0103 (proposta) claim_checkout_payment
 @@ -13,4 +13,9 @@
    VALUES(o.store_owner_id,o.customer_id,encode(extensions.gen_random_bytes(32),'hex'),o.id,CASE WHEN o.card_payment_id IS NOT NULL OR o.pix_payment_id IS NOT NULL THEN 'pending' ELSE 'ready' END,o.card_payment_id) RETURNING * INTO a;
   END IF;
@@ -67,8 +11,8 @@ index 074e0981..5e5438eb 100644
   IF a.gateway IS NOT NULL AND a.gateway IS DISTINCT FROM p_gateway THEN RAISE EXCEPTION 'Gateway do pedido já definido'; END IF;
   IF o.payment_status='approved' OR o.pix_payment_status='approved' THEN
 
---- aplicada: reserve_asaas_charge (0098 -> 0103)
-+++ proposta: reserve_asaas_charge (0098 -> 0103)
+--- 0098_asaas_phase61_charge_reservation.sql (aplicada) reserve_asaas_charge
++++ 0103 (proposta) reserve_asaas_charge
 @@ -9,4 +9,6 @@
    PERFORM public._assert_asaas_financial_executor();
    PERFORM public._lock_asaas_customer_scope(p_actor, p_store_id, p_environment, p_account_id);
@@ -95,8 +39,8 @@ index 074e0981..5e5438eb 100644
      RETURN jsonb_build_object('state', 'payment_conflict');
    END IF;
 
---- aplicada: claim_asaas_charge_send (0101 -> 0103)
-+++ proposta: claim_asaas_charge_send (0101 -> 0103)
+--- 0101_asaas_phase63_charge_issue.sql (aplicada) claim_asaas_charge_send
++++ 0103 (proposta) claim_asaas_charge_send
 @@ -15,4 +15,6 @@
      WHERE id = p_charge_id AND store_id = p_store_id AND environment = p_environment AND store_asaas_account_id = p_account_id;
    IF NOT FOUND THEN RETURN jsonb_build_object('state', 'not_found'); END IF;
@@ -116,3 +60,177 @@ index 074e0981..5e5438eb 100644
      RETURN jsonb_build_object('state', 'payment_conflict', 'chargeId', ch.id);
    END IF;
 
+--- 0073_expire_abandoned_checkout_attempts.sql (aplicada) expire_abandoned_checkout_attempts
++++ 0103 (proposta) expire_abandoned_checkout_attempts
+@@ -5,4 +5,7 @@
+  FOR r IN SELECT order_id FROM public.checkout_payment_attempts
+   WHERE state='ready' AND order_id IS NOT NULL AND intent IS NOT NULL AND expires_at<=now()
++  -- 0103: um registro entregue ao boleto Mercado Pago ou ao link InfinitePay nao e mais uma tentativa nunca enviada;
++  -- o pedido segue aberto, como hoje acontece com os pedidos desses dois meios.
++  AND gateway IS NULL
+   ORDER BY expires_at LIMIT greatest(1,least(coalesce(p_limit,200),1000))
+  LOOP
+@@ -11,5 +14,5 @@
+   SELECT * INTO a FROM public.checkout_payment_attempts WHERE order_id=r.order_id FOR UPDATE;
+   -- Only attempts that never reached the gateway: still ready, no external reference, order still open.
+-  CONTINUE WHEN a.state<>'ready' OR a.external_payment_id IS NOT NULL OR a.expires_at>now()
++  CONTINUE WHEN a.state<>'ready' OR a.external_payment_id IS NOT NULL OR a.expires_at>now() OR a.gateway IS NOT NULL -- 0103
+    OR o.card_payment_id IS NOT NULL OR o.pix_payment_id IS NOT NULL
+    OR o.status NOT IN ('pending','pendente') OR o.payment_status NOT IN ('pending','aguardando_combinar');
+
+--- a/supabase/functions/generate-boleto/index.ts (implantada)
++++ b/generate-boleto/index.ts (proposta)
+@@ -1,6 +1,7 @@
+ import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
+ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+ import { resolveOrderChargeAmount } from "../_shared/authorization.ts";
++import { GATEWAY_CONFLICT_MESSAGE, legacyGatewayIssueAllowed } from "../_shared/orderGatewayExclusivity.ts";
+ 
+ const corsHeaders = {
+   "Access-Control-Allow-Origin": "*",
+@@ -194,6 +195,15 @@
+       );
+     }
+ 
++    // Asaas x existing gateways (migration 0103): the order is claimed for this gateway, under the shared per-order
++    // lock, before anything is sent. An order that has an Asaas charge, or any failure here, sends nothing.
++    if (!(await legacyGatewayIssueAllowed(supabase, orderId, "mercadopago_boleto"))) {
++      return new Response(
++        JSON.stringify({ error: GATEWAY_CONFLICT_MESSAGE }),
++        { status: 409, headers: { ...corsHeaders, "Content-Type": "application/json" } },
++      );
++    }
++
+     // Calculate expiration date (2 business days from now)
+     const expiresAt = addBusinessDays(new Date(), 2);
+     expiresAt.setHours(23, 59, 59, 999);
+
+--- a/supabase/functions/create-infinitepay-checkout/index.ts (implantada)
++++ b/create-infinitepay-checkout/index.ts (proposta)
+@@ -1,7 +1,9 @@
+ // InfinitePay Checkout - public link generator
+ // Docs: https://www.infinitepay.io/checkout-documentacao
+-import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
++import { createClient } from "npm:@supabase/supabase-js@2";
+ import { buildCheckoutItemsFromOrder } from "../_shared/authorization.ts";
++import { authorizePayment, paymentIdentity } from "../_shared/checkoutPayment.ts";
++import { GATEWAY_CONFLICT_MESSAGE, legacyGatewayIssueAllowed, ORDER_NOT_AUTHORIZED_MESSAGE, type LegacyIdentity } from "../_shared/orderGatewayExclusivity.ts";
+ 
+ const corsHeaders = {
+   "Access-Control-Allow-Origin": "*",
+@@ -28,6 +30,8 @@
+     phone_number?: string;
+   };
+   redirect_url?: string;
++  // Visitor checkout only: the capability returned when this checkout created the order. Never logged or forwarded.
++  guest_payment_token?: string;
+ }
+ 
+ function sanitizeHandle(handle: string): string {
+@@ -42,8 +46,7 @@
+   try {
+     const body = (await req.json()) as RequestBody;
+ 
+-    // Only the order id is accepted from the caller (guest-checkout compatible;
+-    // order ids are unguessable UUIDs). Store, items, quantities and prices are
++    // The order id alone authorizes nothing. Store, items, quantities and prices are
+     // ALWAYS loaded from the database — client-supplied values are ignored.
+     if (!body?.order_id) {
+       return new Response(
+@@ -57,17 +60,35 @@
+       Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
+     );
+ 
++    // Caller authorization, same rule as the PIX and card checkout: the order's signed-in customer, the store owner,
++    // an administrator, or the visitor capability bound to this order and store. Unknown and unauthorized orders
++    // get the same answer, before anything about the order is revealed, reserved or sent.
++    const notAuthorized = () => new Response(
++      JSON.stringify({ error: ORDER_NOT_AUTHORIZED_MESSAGE }),
++      { status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" } },
++    );
++    let identity: LegacyIdentity;
++    try {
++      identity = await paymentIdentity(
++        req,
++        createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_ANON_KEY")!),
++        typeof body.guest_payment_token === "string" ? body.guest_payment_token : undefined,
++      );
++    } catch {
++      return notAuthorized();
++    }
++
+     const { data: order, error: orderError } = await supabase
+       .from("orders")
+-      .select("id, store_owner_id, status, order_number, customer_name, customer_email, customer_phone")
++      .select("id, store_owner_id, status, payment_method, order_number, customer_name, customer_email, customer_phone")
+       .eq("id", body.order_id)
+       .maybeSingle();
+ 
+-    if (orderError || !order) {
+-      return new Response(
+-        JSON.stringify({ error: "Pedido não encontrado" }),
+-        { status: 404, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+-      );
++    if (orderError || !order) return notAuthorized();
++    try {
++      await authorizePayment(supabase, order.id, order.payment_method, identity);
++    } catch {
++      return notAuthorized();
+     }
+ 
+     if (order.status === "paid" || order.status === "confirmed") {
+@@ -144,6 +165,16 @@
+       },
+     };
+ 
++    // Asaas x existing gateways (migration 0103): the order is claimed for this gateway, under the shared per-order
++    // lock and with the caller authorization verified again by the database, before anything is sent.
++    // An order that has an Asaas charge, or any failure here, sends nothing.
++    if (!(await legacyGatewayIssueAllowed(supabase, order.id, "infinitepay", identity))) {
++      return new Response(
++        JSON.stringify({ error: GATEWAY_CONFLICT_MESSAGE }),
++        { status: 409, headers: { ...corsHeaders, "Content-Type": "application/json" } },
++      );
++    }
++
+     const resp = await fetch("https://api.checkout.infinitepay.io/links", {
+       method: "POST",
+       headers: { "Content-Type": "application/json" },
+
+### claim_order_legacy_gateway_issue: funcao nova (texto integral na proposta)
+
+### Tela de checkout (proposta, nao aplicada): src/pages/Checkout.tsx
+--- a/src/pages/Checkout.tsx
++++ b/src/pages/Checkout.tsx
+@@ -801,7 +801,10 @@
+         p_items: orderItemsPayload as any,
+       });
+       let activeAttempt: CheckoutAttempt | null = null;
+-      const securePaymentFlow = (formData.payment_method === 'cartao_credito' && creditCardGateway === 'mercadopago') || (formData.payment_method === 'pix' && (pixGateway === 'mercadopago' || pixGateway === 'pagbank'));
++      // Visitor paying through InfinitePay: the order is created with the same order-bound capability used by PIX and card,
++      // so the link can only be requested by the checkout that created the order.
++      const guestInfinitepayFlow = isGuestOrder && ((formData.payment_method === 'pix' && pixGateway === 'infinitepay') || (formData.payment_method === 'cartao_credito' && creditCardGateway === 'infinitepay' && !cardTokenData));
++      const securePaymentFlow = guestInfinitepayFlow || (formData.payment_method === 'cartao_credito' && creditCardGateway === 'mercadopago') || (formData.payment_method === 'pix' && (pixGateway === 'mercadopago' || pixGateway === 'pagbank'));
+       const createCheckoutOrder = async (status: string, paymentStatus = getPaymentStatus(formData.payment_method)) => {
+         const payload = buildCheckoutOrderPayload(status, paymentStatus);
+         // Resume the same capability after errors/refresh; never persist a card token.
+@@ -1053,6 +1056,7 @@
+           toast.info("Você será direcionado para o checkout seguro da InfinitePay para concluir o pagamento.");
+ 
+           const redirectUrl = `${window.location.origin}${storePath(`/pedido-confirmado/${order.id}`)}`;
++          const paymentCapability = attemptKey ? loadCheckoutAttempt(attemptKey) : null;
+ 
+           const ipResp = await supabase.functions.invoke("create-infinitepay-checkout", {
+             body: {
+@@ -1070,8 +1074,11 @@
+                 phone_number: formData.customer_phone,
+               },
+               redirect_url: redirectUrl,
++              guest_payment_token: guestInfinitepayFlow ? paymentCapability?.guestPaymentToken : undefined,
+             },
+           });
++          // The capability was only needed to request the link: this checkout session keeps behaving as before.
++          if (guestInfinitepayFlow && paymentCapability && !paymentCapability.state) finishAttempt();
+ 
+           if (ipResp.error || !ipResp.data?.checkout_url) {
+             console.error("InfinitePay error:", ipResp.error, ipResp.data);

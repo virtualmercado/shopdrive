@@ -2,16 +2,19 @@
 -- ASAAS FASE 6.4.1 - MIGRATION 0103 - EXCLUSIVIDADE TRANSACIONAL ENTRE GATEWAYS POR PEDIDO
 -- PROPOSTA. Nao aplicada. Aplicar somente pelo mecanismo oficial, em transacao unica, apos aprovacao por SHA-256.
 --
--- O que muda (4 objetos, nenhum dado, nenhuma tabela, coluna, restricao, gatilho, politica ou privilegio existente):
+-- O que muda (5 objetos, nenhum dado, nenhuma tabela, coluna, restricao, gatilho, politica ou privilegio existente):
 --   1. claim_checkout_payment (PIX e cartao, Mercado Pago e PagBank, clientes e visitantes): uma tentativa ainda
 --      nao enviada nao avanca nem e criada quando o pedido tem cobranca Asaas, em qualquer situacao.
 --   2. reserve_asaas_charge e 3. claim_asaas_charge_send: passam a tomar o mesmo bloqueio por pedido do checkout,
 --      antes da linha do pedido, e recusam qualquer registro de outro gateway, em qualquer situacao.
 --   4. claim_order_legacy_gateway_issue (nova, somente backend): reivindicacao por pedido para os caminhos que hoje
 --      enviam sem reserva previa (boleto Mercado Pago e link InfinitePay), a ser chamada antes do envio externo.
+--      Para o InfinitePay exige, dentro da propria funcao, a autorizacao do checkout sobre o pedido e sua loja.
+--   5. expire_abandoned_checkout_attempts (rotina horaria existente): deixa de encerrar um pedido cujo registro foi
+--      entregue ao boleto ou ao InfinitePay; para as tentativas nunca enviadas de PIX e cartao nada muda.
 -- Ordem unica de bloqueios: [escopo da subconta, so no Asaas] -> bloqueio por pedido -> linha do pedido ->
 --   tentativa de checkout / pagador / cobranca / autorizacao. O checkout nunca bloqueia a subconta.
--- Cada funcao substituida reproduz o texto aplicado (0072, 0098, 0101) com apenas as alteracoes marcadas "0103".
+-- Cada funcao substituida reproduz o texto aplicado (0072, 0098, 0101, 0073) com apenas as alteracoes marcadas "0103".
 -- ============================================================================
 
 -- ----------------------------------------------------------------------------
@@ -24,7 +27,8 @@ BEGIN
   SELECT string_agg(e.sig, ', ') INTO v_bad FROM (VALUES
       ('public.claim_checkout_payment(uuid,uuid,text,text,text,boolean)', '818644d27aa7d2f5f648f51c622fe160', '{search_path=public}'),
       ('public.reserve_asaas_charge(uuid,uuid,text,uuid,uuid,uuid,date)', 'f553768beea2b8da801b66ddb745bc81', '{"search_path=pg_catalog, public, pg_temp"}'),
-      ('public.claim_asaas_charge_send(uuid,uuid,text,uuid,uuid,uuid,uuid,text,text)', 'd424046dbf1fc9bae2c57e29c87245c9', '{"search_path=pg_catalog, public, pg_temp"}')) e(sig, src_md5, cfg)
+      ('public.claim_asaas_charge_send(uuid,uuid,text,uuid,uuid,uuid,uuid,text,text)', 'd424046dbf1fc9bae2c57e29c87245c9', '{"search_path=pg_catalog, public, pg_temp"}'),
+      ('public.expire_abandoned_checkout_attempts(integer)', '96b7534350a62cea36480b20537bc147', '{search_path=public}')) e(sig, src_md5, cfg)
     WHERE NOT EXISTS (SELECT 1 FROM pg_proc p WHERE p.oid = to_regprocedure(e.sig) AND md5(p.prosrc) = e.src_md5
                         AND p.prosecdef AND p.proconfig::text = e.cfg AND p.proowner = v_owner
                         AND NOT has_function_privilege('anon', p.oid, 'EXECUTE') AND NOT has_function_privilege('authenticated', p.oid, 'EXECUTE')
@@ -37,8 +41,14 @@ BEGIN
              WHERE NOT EXISTS (SELECT 1 FROM pg_class c WHERE c.oid = to_regclass(t.n) AND c.relrowsecurity)) THEN
     RAISE EXCEPTION 'ASAAS_0103_TABLE_NOT_AS_EXPECTED' USING ERRCODE = '55000';
   END IF;
-  IF to_regprocedure('public.claim_order_legacy_gateway_issue(uuid,text)') IS NOT NULL THEN
+  IF to_regprocedure('public.claim_order_legacy_gateway_issue(uuid,uuid,text,text)') IS NOT NULL THEN
     RAISE EXCEPTION 'ASAAS_0103_ALREADY_APPLIED' USING ERRCODE = '55000';
+  END IF;
+  -- A autorizacao do checkout, reutilizada pela reivindicacao do InfinitePay, tem de existir e ser somente backend.
+  IF to_regprocedure('public.authorize_checkout_payment(uuid,uuid,text,text)') IS NULL
+     OR has_function_privilege('anon', 'public.authorize_checkout_payment(uuid,uuid,text,text)', 'EXECUTE')
+     OR has_function_privilege('authenticated', 'public.authorize_checkout_payment(uuid,uuid,text,text)', 'EXECUTE') THEN
+    RAISE EXCEPTION 'ASAAS_0103_CHECKOUT_AUTHORIZATION_NOT_AS_EXPECTED' USING ERRCODE = '55000';
   END IF;
   IF to_regprocedure('extensions.gen_random_bytes(integer)') IS NULL THEN
     RAISE EXCEPTION 'ASAAS_0103_RANDOM_SOURCE_MISSING' USING ERRCODE = '55000';
@@ -296,9 +306,9 @@ END; $$;
 -- ----------------------------------------------------------------------------
 -- 4. Reivindicacao dos caminhos sem tentativa de checkout (boleto Mercado Pago, link InfinitePay).
 -- ----------------------------------------------------------------------------
-CREATE FUNCTION public.claim_order_legacy_gateway_issue(p_order_id uuid, p_gateway text)
+CREATE FUNCTION public.claim_order_legacy_gateway_issue(p_order_id uuid, p_user_id uuid, p_token_hash text, p_gateway text)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
-DECLARE o public.orders%ROWTYPE; v_attempt uuid;
+DECLARE o public.orders%ROWTYPE; a public.checkout_payment_attempts%ROWTYPE;
 BEGIN
   IF p_order_id IS NULL OR p_gateway IS NULL OR p_gateway NOT IN ('mercadopago_boleto', 'infinitepay') THEN
     RETURN jsonb_build_object('state', 'invalid_input');
@@ -307,27 +317,70 @@ BEGIN
   PERFORM pg_advisory_xact_lock(hashtextextended(p_order_id::text, 0));
   SELECT * INTO o FROM public.orders WHERE id = p_order_id FOR UPDATE;
   IF NOT FOUND THEN RETURN jsonb_build_object('state', 'not_found'); END IF;
+  -- InfinitePay nao tem autorizacao propria: a mesma regra do checkout (cliente do pedido, dono da loja, administrador
+  -- ou a capacidade do visitante vinculada ao pedido e a loja) e exigida aqui, antes de revelar ou gravar qualquer coisa.
+  -- O boleto Mercado Pago mantem a autorizacao ja existente na propria funcao de borda.
+  IF p_gateway = 'infinitepay' THEN
+    BEGIN
+      PERFORM public.authorize_checkout_payment(p_order_id, p_user_id, p_token_hash, o.payment_method);
+    EXCEPTION WHEN insufficient_privilege THEN
+      RETURN jsonb_build_object('state', 'not_authorized');
+    END;
+  END IF;
   -- Uma cobranca Asaas do pedido, em qualquer situacao, impede a emissao por outro gateway.
   IF EXISTS (SELECT 1 FROM public.store_charges c WHERE c.order_id = p_order_id) THEN
     RETURN jsonb_build_object('state', 'gateway_conflict');
   END IF;
-  -- Reserva persistida antes do envio externo: o registro de tentativa do pedido. Pedidos do checkout ja o possuem;
-  -- para os demais e criado aqui, sem token utilizavel, sem conteudo e sem alterar o pedido. A reserva e a
-  -- emissao Asaas recusam qualquer pedido que tenha esse registro.
-  SELECT t.id INTO v_attempt FROM public.checkout_payment_attempts t WHERE t.order_id = p_order_id FOR UPDATE;
+  -- Reserva persistida antes do envio externo: o registro de tentativa do pedido, marcado com este gateway. Criado aqui
+  -- quando nao existe (sem token utilizavel, sem conteudo); o pedido nunca e alterado e a situacao do registro tambem
+  -- nao (permanece a inicial: cancelamento pelo lojista e demais operacoes do pedido seguem como hoje). Um registro
+  -- que ja pertence a outro gateway, ou que ja saiu da situacao inicial por outro caminho, recusa.
+  SELECT * INTO a FROM public.checkout_payment_attempts t WHERE t.order_id = p_order_id FOR UPDATE;
   IF NOT FOUND THEN
-    INSERT INTO public.checkout_payment_attempts(store_owner_id, customer_id, token_hash, order_id, state)
-    VALUES(o.store_owner_id, o.customer_id, encode(extensions.gen_random_bytes(32), 'hex'), o.id, 'ready');
+    INSERT INTO public.checkout_payment_attempts(store_owner_id, customer_id, token_hash, order_id, state, gateway)
+    VALUES(o.store_owner_id, o.customer_id, encode(extensions.gen_random_bytes(32), 'hex'), o.id, 'ready', p_gateway);
+  ELSIF a.state = 'ready' AND a.gateway IS NULL THEN
+    UPDATE public.checkout_payment_attempts SET gateway = p_gateway, updated_at = now() WHERE id = a.id;
+  ELSIF a.gateway IS DISTINCT FROM p_gateway THEN
+    RETURN jsonb_build_object('state', 'gateway_conflict');
   END IF;
   RETURN jsonb_build_object('state', 'clear');
 END; $$;
-REVOKE ALL ON FUNCTION public.claim_order_legacy_gateway_issue(uuid, text) FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.claim_order_legacy_gateway_issue(uuid, text) TO service_role;
-COMMENT ON FUNCTION public.claim_order_legacy_gateway_issue(uuid, text) IS
-  'Asaas x gateways existentes: reivindicacao por pedido antes do envio externo dos caminhos sem tentativa de checkout (boleto Mercado Pago, link InfinitePay). Somente backend.';
+REVOKE ALL ON FUNCTION public.claim_order_legacy_gateway_issue(uuid, uuid, text, text) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.claim_order_legacy_gateway_issue(uuid, uuid, text, text) TO service_role;
+COMMENT ON FUNCTION public.claim_order_legacy_gateway_issue(uuid, uuid, text, text) IS
+  'Asaas x gateways existentes: reivindicacao por pedido antes do envio externo dos caminhos sem tentativa de checkout (boleto Mercado Pago, link InfinitePay); o InfinitePay exige a autorizacao do checkout sobre o pedido. Somente backend.';
 
 -- ----------------------------------------------------------------------------
--- 5. FAIL CLOSED: estrutura exatamente a pretendida, na mesma transacao. Prova estrutura, nao comportamento.
+-- 5. Expiracao de tentativas abandonadas (texto da 0073 + exclusao dos registros entregues a um gateway legado).
+-- ----------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.expire_abandoned_checkout_attempts(p_limit integer DEFAULT 200)
+RETURNS integer LANGUAGE plpgsql SECURITY DEFINER SET search_path=public AS $$
+DECLARE r record; a public.checkout_payment_attempts; o public.orders; n integer:=0;
+BEGIN
+ FOR r IN SELECT order_id FROM public.checkout_payment_attempts
+  WHERE state='ready' AND order_id IS NOT NULL AND intent IS NOT NULL AND expires_at<=now()
+  -- 0103: um registro entregue ao boleto Mercado Pago ou ao link InfinitePay nao e mais uma tentativa nunca enviada;
+  -- o pedido segue aberto, como hoje acontece com os pedidos desses dois meios.
+  AND gateway IS NULL
+  ORDER BY expires_at LIMIT greatest(1,least(coalesce(p_limit,200),1000))
+ LOOP
+  PERFORM pg_advisory_xact_lock(hashtextextended(r.order_id::text,0));
+  SELECT * INTO o FROM public.orders WHERE id=r.order_id FOR UPDATE;
+  SELECT * INTO a FROM public.checkout_payment_attempts WHERE order_id=r.order_id FOR UPDATE;
+  -- Only attempts that never reached the gateway: still ready, no external reference, order still open.
+  CONTINUE WHEN a.state<>'ready' OR a.external_payment_id IS NOT NULL OR a.expires_at>now() OR a.gateway IS NOT NULL -- 0103
+   OR o.card_payment_id IS NOT NULL OR o.pix_payment_id IS NOT NULL
+   OR o.status NOT IN ('pending','pendente') OR o.payment_status NOT IN ('pending','aguardando_combinar');
+  UPDATE public.checkout_payment_attempts SET state='expired',updated_at=now() WHERE id=a.id;
+  UPDATE public.orders SET status='cancelled',payment_status='expired' WHERE id=o.id;
+  n:=n+1;
+ END LOOP;
+ RETURN n;
+END $$;
+
+-- ----------------------------------------------------------------------------
+-- 6. FAIL CLOSED: estrutura exatamente a pretendida, na mesma transacao. Prova estrutura, nao comportamento.
 -- ----------------------------------------------------------------------------
 DO $$
 DECLARE v_owner oid; v_bad text;
@@ -336,7 +389,8 @@ BEGIN
   SELECT string_agg(e.sig, ', ') INTO v_bad FROM (VALUES
       ('public.claim_checkout_payment(uuid,uuid,text,text,text,boolean)', 'afa0709d56b3ca5c7fe34532ef889e35', '{search_path=public}'),
       ('public.reserve_asaas_charge(uuid,uuid,text,uuid,uuid,uuid,date)', 'da2d30e540e0757bd993f23d96c28419', '{"search_path=pg_catalog, public, pg_temp"}'),
-      ('public.claim_asaas_charge_send(uuid,uuid,text,uuid,uuid,uuid,uuid,text,text)', '3bf2cf574b6d71664ec8ae8a5d88c1b1', '{"search_path=pg_catalog, public, pg_temp"}')) e(sig, src_md5, cfg)
+      ('public.claim_asaas_charge_send(uuid,uuid,text,uuid,uuid,uuid,uuid,text,text)', '3bf2cf574b6d71664ec8ae8a5d88c1b1', '{"search_path=pg_catalog, public, pg_temp"}'),
+      ('public.expire_abandoned_checkout_attempts(integer)', 'dd8080a106c7eed3ee6004b30faf4b3b', '{search_path=public}')) e(sig, src_md5, cfg)
     WHERE NOT EXISTS (SELECT 1 FROM pg_proc p WHERE p.oid = to_regprocedure(e.sig) AND md5(p.prosrc) = e.src_md5
                         AND p.prosecdef AND p.proconfig::text = e.cfg AND p.proowner = v_owner
                         AND NOT has_function_privilege('anon', p.oid, 'EXECUTE') AND NOT has_function_privilege('authenticated', p.oid, 'EXECUTE')
@@ -349,7 +403,7 @@ BEGIN
              WHERE NOT EXISTS (SELECT 1 FROM pg_class c WHERE c.oid = to_regclass(t.n) AND c.relrowsecurity)) THEN
     RAISE EXCEPTION 'ASAAS_0103_TABLE_NOT_AS_EXPECTED' USING ERRCODE = '55000';
   END IF;
-  IF NOT EXISTS (SELECT 1 FROM pg_proc p WHERE p.oid = to_regprocedure('public.claim_order_legacy_gateway_issue(uuid,text)')
+  IF NOT EXISTS (SELECT 1 FROM pg_proc p WHERE p.oid = to_regprocedure('public.claim_order_legacy_gateway_issue(uuid,uuid,text,text)')
                    AND p.prosecdef AND p.proconfig::text = '{"search_path=pg_catalog, public, pg_temp"}' AND p.proowner = v_owner
                    AND p.provolatile = 'v' AND pg_get_function_result(p.oid) = 'jsonb'
                    AND NOT has_function_privilege('anon', p.oid, 'EXECUTE') AND NOT has_function_privilege('authenticated', p.oid, 'EXECUTE')

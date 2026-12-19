@@ -7,7 +7,10 @@ const ORDER = '00000000-0000-4000-8000-000000000001';
 Deno.test('only an explicit clear from the database allows the external send', async () => {
   const calls: unknown[] = [];
   eq(await legacyGatewayIssueAllowed(db(() => ({ data: { state: 'clear' }, error: null }), calls), ORDER, 'mercadopago_boleto'), true, 'clear');
-  eq(calls, [['claim_order_legacy_gateway_issue', { p_order_id: ORDER, p_gateway: 'mercadopago_boleto' }]], 'one call, order and gateway only');
+  eq(calls, [['claim_order_legacy_gateway_issue', { p_order_id: ORDER, p_user_id: null, p_token_hash: null, p_gateway: 'mercadopago_boleto' }]], 'one call, no identity for the boleto');
+  const more: unknown[] = []; const id = { p_user_id: null, p_token_hash: 'f'.repeat(64) };
+  eq(await legacyGatewayIssueAllowed(db(() => ({ data: { state: 'clear' }, error: null }), more), ORDER, 'infinitepay', id), true, 'clear with identity');
+  eq(more, [['claim_order_legacy_gateway_issue', { p_order_id: ORDER, p_user_id: null, p_token_hash: 'f'.repeat(64), p_gateway: 'infinitepay' }]], 'the caller identity is passed to the database');
 });
 
 Deno.test('an order with an Asaas charge is refused', async () => {
@@ -15,7 +18,7 @@ Deno.test('an order with an Asaas charge is refused', async () => {
 });
 
 Deno.test('every other answer fails closed: nothing may be sent', async () => {
-  for (const answer of [{ data: null, error: null }, { data: { state: 'not_found' }, error: null }, { data: { state: 'invalid_input' }, error: null },
+  for (const answer of [{ data: null, error: null }, { data: { state: 'not_found' }, error: null }, { data: { state: 'invalid_input' }, error: null }, { data: { state: 'not_authorized' }, error: null },
     { data: 'clear', error: null }, { data: { state: 'clear' }, error: { message: 'x' } }, { data: {}, error: null }, { data: [{ state: 'clear' }], error: null }]) {
     eq(await legacyGatewayIssueAllowed(db(() => answer), ORDER, 'mercadopago_boleto'), false, JSON.stringify(answer));
   }

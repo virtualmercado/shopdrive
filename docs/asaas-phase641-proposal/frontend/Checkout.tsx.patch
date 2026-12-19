@@ -1,0 +1,34 @@
+--- a/src/pages/Checkout.tsx
++++ b/src/pages/Checkout.tsx
+@@ -801,7 +801,10 @@
+         p_items: orderItemsPayload as any,
+       });
+       let activeAttempt: CheckoutAttempt | null = null;
+-      const securePaymentFlow = (formData.payment_method === 'cartao_credito' && creditCardGateway === 'mercadopago') || (formData.payment_method === 'pix' && (pixGateway === 'mercadopago' || pixGateway === 'pagbank'));
++      // Visitor paying through InfinitePay: the order is created with the same order-bound capability used by PIX and card,
++      // so the link can only be requested by the checkout that created the order.
++      const guestInfinitepayFlow = isGuestOrder && ((formData.payment_method === 'pix' && pixGateway === 'infinitepay') || (formData.payment_method === 'cartao_credito' && creditCardGateway === 'infinitepay' && !cardTokenData));
++      const securePaymentFlow = guestInfinitepayFlow || (formData.payment_method === 'cartao_credito' && creditCardGateway === 'mercadopago') || (formData.payment_method === 'pix' && (pixGateway === 'mercadopago' || pixGateway === 'pagbank'));
+       const createCheckoutOrder = async (status: string, paymentStatus = getPaymentStatus(formData.payment_method)) => {
+         const payload = buildCheckoutOrderPayload(status, paymentStatus);
+         // Resume the same capability after errors/refresh; never persist a card token.
+@@ -1053,6 +1056,7 @@
+           toast.info("Você será direcionado para o checkout seguro da InfinitePay para concluir o pagamento.");
+ 
+           const redirectUrl = `${window.location.origin}${storePath(`/pedido-confirmado/${order.id}`)}`;
++          const paymentCapability = attemptKey ? loadCheckoutAttempt(attemptKey) : null;
+ 
+           const ipResp = await supabase.functions.invoke("create-infinitepay-checkout", {
+             body: {
+@@ -1070,8 +1074,11 @@
+                 phone_number: formData.customer_phone,
+               },
+               redirect_url: redirectUrl,
++              guest_payment_token: guestInfinitepayFlow ? paymentCapability?.guestPaymentToken : undefined,
+             },
+           });
++          // The capability was only needed to request the link: this checkout session keeps behaving as before.
++          if (guestInfinitepayFlow && paymentCapability && !paymentCapability.state) finishAttempt();
+ 
+           if (ipResp.error || !ipResp.data?.checkout_url) {
+             console.error("InfinitePay error:", ipResp.error, ipResp.data);

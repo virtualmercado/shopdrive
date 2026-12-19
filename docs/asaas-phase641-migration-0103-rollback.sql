@@ -1,6 +1,6 @@
 -- ============================================================================
 -- ASAAS FASE 6.4.1 - MIGRATION 0103 - REVERSAO MANUAL. Nunca automatica. Somente com autorizacao expressa.
--- Devolve as tres funcoes ao texto aplicado (0072, 0098, 0101) e remove a funcao nova. Nao toca em dados:
+-- Devolve as quatro funcoes ao texto aplicado (0072, 0098, 0101, 0073) e remove a funcao nova. Nao toca em dados:
 -- os registros de tentativa criados pela reivindicacao permanecem (continuam bloqueando o Asaas pela regra anterior).
 -- ANTES: reverter generate-boleto e create-infinitepay-checkout, que passam a recusar a emissao sem a funcao.
 -- Depois da reversao a exclusividade volta a ser unilateral: manter a emissao Asaas fechada.
@@ -12,7 +12,8 @@ BEGIN
   SELECT string_agg(e.sig, ', ') INTO v_bad FROM (VALUES
       ('public.claim_checkout_payment(uuid,uuid,text,text,text,boolean)', 'afa0709d56b3ca5c7fe34532ef889e35', '{search_path=public}'),
       ('public.reserve_asaas_charge(uuid,uuid,text,uuid,uuid,uuid,date)', 'da2d30e540e0757bd993f23d96c28419', '{"search_path=pg_catalog, public, pg_temp"}'),
-      ('public.claim_asaas_charge_send(uuid,uuid,text,uuid,uuid,uuid,uuid,text,text)', '3bf2cf574b6d71664ec8ae8a5d88c1b1', '{"search_path=pg_catalog, public, pg_temp"}')) e(sig, src_md5, cfg)
+      ('public.claim_asaas_charge_send(uuid,uuid,text,uuid,uuid,uuid,uuid,text,text)', '3bf2cf574b6d71664ec8ae8a5d88c1b1', '{"search_path=pg_catalog, public, pg_temp"}'),
+      ('public.expire_abandoned_checkout_attempts(integer)', 'dd8080a106c7eed3ee6004b30faf4b3b', '{search_path=public}')) e(sig, src_md5, cfg)
     WHERE NOT EXISTS (SELECT 1 FROM pg_proc p WHERE p.oid = to_regprocedure(e.sig) AND md5(p.prosrc) = e.src_md5
                         AND p.prosecdef AND p.proconfig::text = e.cfg AND p.proowner = v_owner
                         AND NOT has_function_privilege('anon', p.oid, 'EXECUTE') AND NOT has_function_privilege('authenticated', p.oid, 'EXECUTE')
@@ -252,7 +253,29 @@ BEGIN
     'value', to_char(ch.original_value, 'FM99999990.00'), 'dueDate', ch.original_due_date);
 END; $$;
 
-DROP FUNCTION public.claim_order_legacy_gateway_issue(uuid, text);
+CREATE OR REPLACE FUNCTION public.expire_abandoned_checkout_attempts(p_limit integer DEFAULT 200)
+RETURNS integer LANGUAGE plpgsql SECURITY DEFINER SET search_path=public AS $$
+DECLARE r record; a public.checkout_payment_attempts; o public.orders; n integer:=0;
+BEGIN
+ FOR r IN SELECT order_id FROM public.checkout_payment_attempts
+  WHERE state='ready' AND order_id IS NOT NULL AND intent IS NOT NULL AND expires_at<=now()
+  ORDER BY expires_at LIMIT greatest(1,least(coalesce(p_limit,200),1000))
+ LOOP
+  PERFORM pg_advisory_xact_lock(hashtextextended(r.order_id::text,0));
+  SELECT * INTO o FROM public.orders WHERE id=r.order_id FOR UPDATE;
+  SELECT * INTO a FROM public.checkout_payment_attempts WHERE order_id=r.order_id FOR UPDATE;
+  -- Only attempts that never reached the gateway: still ready, no external reference, order still open.
+  CONTINUE WHEN a.state<>'ready' OR a.external_payment_id IS NOT NULL OR a.expires_at>now()
+   OR o.card_payment_id IS NOT NULL OR o.pix_payment_id IS NOT NULL
+   OR o.status NOT IN ('pending','pendente') OR o.payment_status NOT IN ('pending','aguardando_combinar');
+  UPDATE public.checkout_payment_attempts SET state='expired',updated_at=now() WHERE id=a.id;
+  UPDATE public.orders SET status='cancelled',payment_status='expired' WHERE id=o.id;
+  n:=n+1;
+ END LOOP;
+ RETURN n;
+END $$;
+
+DROP FUNCTION public.claim_order_legacy_gateway_issue(uuid, uuid, text, text);
 
 DO $$
 DECLARE v_owner oid; v_bad text;
@@ -261,7 +284,8 @@ BEGIN
   SELECT string_agg(e.sig, ', ') INTO v_bad FROM (VALUES
       ('public.claim_checkout_payment(uuid,uuid,text,text,text,boolean)', '818644d27aa7d2f5f648f51c622fe160', '{search_path=public}'),
       ('public.reserve_asaas_charge(uuid,uuid,text,uuid,uuid,uuid,date)', 'f553768beea2b8da801b66ddb745bc81', '{"search_path=pg_catalog, public, pg_temp"}'),
-      ('public.claim_asaas_charge_send(uuid,uuid,text,uuid,uuid,uuid,uuid,text,text)', 'd424046dbf1fc9bae2c57e29c87245c9', '{"search_path=pg_catalog, public, pg_temp"}')) e(sig, src_md5, cfg)
+      ('public.claim_asaas_charge_send(uuid,uuid,text,uuid,uuid,uuid,uuid,text,text)', 'd424046dbf1fc9bae2c57e29c87245c9', '{"search_path=pg_catalog, public, pg_temp"}'),
+      ('public.expire_abandoned_checkout_attempts(integer)', '96b7534350a62cea36480b20537bc147', '{search_path=public}')) e(sig, src_md5, cfg)
     WHERE NOT EXISTS (SELECT 1 FROM pg_proc p WHERE p.oid = to_regprocedure(e.sig) AND md5(p.prosrc) = e.src_md5
                         AND p.prosecdef AND p.proconfig::text = e.cfg AND p.proowner = v_owner
                         AND NOT has_function_privilege('anon', p.oid, 'EXECUTE') AND NOT has_function_privilege('authenticated', p.oid, 'EXECUTE')
@@ -270,7 +294,7 @@ BEGIN
   IF v_owner IS NULL OR v_bad IS NOT NULL THEN
     RAISE EXCEPTION 'ASAAS_0103_ROLLBACK_NOT_AS_EXPECTED: %', coalesce(v_bad, 'store_charges') USING ERRCODE = '55000';
   END IF;
-  IF to_regprocedure('public.claim_order_legacy_gateway_issue(uuid,text)') IS NOT NULL THEN
+  IF to_regprocedure('public.claim_order_legacy_gateway_issue(uuid,uuid,text,text)') IS NOT NULL THEN
     RAISE EXCEPTION 'ASAAS_0103_ROLLBACK_NOT_AS_EXPECTED' USING ERRCODE = '55000';
   END IF;
 END $$;
