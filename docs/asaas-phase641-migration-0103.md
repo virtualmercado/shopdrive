@@ -1,6 +1,6 @@
 # Asaas — Fase 6.4.1 — Migration 0103 (exclusividade transacional entre gateways)
 
-Situação em 19/12/2026: **proposta preparada e testada; nada aplicado, implantado ou publicado; nenhuma chamada ao Asaas.**
+Situação em 19/12/2026 (proposta refinada): **preparada e testada; nada aplicado, implantado ou publicado; nenhuma chamada ao Asaas.**
 
 ## 1. Caminhos efetivos de emissão (lidos no código e no banco)
 
@@ -27,7 +27,7 @@ Proteção comum por pedido, com uma única ordem de bloqueios: `[escopo da subc
    - Caso contrário grava a reserva: o registro de tentativa do pedido passa a indicar o gateway (criado se não existir). A situação do registro **não muda** (permanece a inicial) e o pedido não é alterado, de modo que cancelamento e confirmação pelo lojista seguem como hoje.
 5. `expire_abandoned_checkout_attempts` (rotina horária existente): deixa de encerrar um pedido cujo registro foi entregue ao boleto ou ao InfinitePay. Sem isso, um pedido de visitante pago pelo link InfinitePay e ainda não confirmado pelo lojista seria cancelado após 24 h. Para PIX e cartão nada muda (no banco real não existe hoje nenhum registro inicial com gateway definido).
 
-Cada função substituída reproduz o texto aplicado (0072, 0098, 0101, 0073) mais as linhas marcadas `0103` (ver `asaas-phase641-migration-0103-differences.diff`). A migration confere antes o corpo homologado das quatro funcões (md5), a autorização do checkout (existente e só backend) e a ausência de pedidos nos dois lados; confere depois corpo, dono, `SECURITY DEFINER`, `search_path` e privilégios, tudo na mesma transação.
+Cada função substituída reproduz o texto aplicado (0072, 0098, 0101, 0073) mais as linhas marcadas `0103` (ver `asaas-phase641-migration-0103-differences.diff`). A migration confere antes o corpo homologado das quatro funções (md5), a autorização do checkout (existente e só backend) e a ausência de pedidos nos dois lados; confere depois corpo, dono, `SECURITY DEFINER`, `search_path` e privilégios, tudo na mesma transação.
 
 ## 3. Alterações de código necessárias (preparadas em `docs/asaas-phase641-proposal/`, não implantadas)
 
