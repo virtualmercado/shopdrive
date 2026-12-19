@@ -1,0 +1,118 @@
+diff --git a/supabase/functions/generate-boleto/index.ts b/docs/asaas-phase641-proposal/generate-boleto/index.ts
+index 7611706b..06936143 100644
+--- a/supabase/functions/generate-boleto/index.ts
++++ b/docs/asaas-phase641-proposal/generate-boleto/index.ts
+@@ -1,6 +1,7 @@
+ import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
+ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+ import { resolveOrderChargeAmount } from "../_shared/authorization.ts";
++import { GATEWAY_CONFLICT_MESSAGE, legacyGatewayIssueAllowed } from "../_shared/orderGatewayExclusivity.ts";
+ 
+ const corsHeaders = {
+   "Access-Control-Allow-Origin": "*",
+@@ -194,6 +195,15 @@ serve(async (req) => {
+       );
+     }
+ 
++    // Asaas x existing gateways (migration 0103): the order is claimed for this gateway, under the shared per-order
++    // lock, before anything is sent. An order that has an Asaas charge, or any failure here, sends nothing.
++    if (!(await legacyGatewayIssueAllowed(supabase, orderId, "mercadopago_boleto"))) {
++      return new Response(
++        JSON.stringify({ error: GATEWAY_CONFLICT_MESSAGE }),
++        { status: 409, headers: { ...corsHeaders, "Content-Type": "application/json" } },
++      );
++    }
++
+     // Calculate expiration date (2 business days from now)
+     const expiresAt = addBusinessDays(new Date(), 2);
+     expiresAt.setHours(23, 59, 59, 999);
+diff --git a/supabase/functions/create-infinitepay-checkout/index.ts b/docs/asaas-phase641-proposal/create-infinitepay-checkout/index.ts
+index 074e0981..5e5438eb 100644
+--- a/supabase/functions/create-infinitepay-checkout/index.ts
++++ b/docs/asaas-phase641-proposal/create-infinitepay-checkout/index.ts
+@@ -2,6 +2,7 @@
+ // Docs: https://www.infinitepay.io/checkout-documentacao
+ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
+ import { buildCheckoutItemsFromOrder } from "../_shared/authorization.ts";
++import { GATEWAY_CONFLICT_MESSAGE, legacyGatewayIssueAllowed } from "../_shared/orderGatewayExclusivity.ts";
+ 
+ const corsHeaders = {
+   "Access-Control-Allow-Origin": "*",
+@@ -132,6 +133,15 @@ Deno.serve(async (req) => {
+       } catch { safeRedirect = null; }
+     }
+ 
++    // Asaas x existing gateways (migration 0103): the order is claimed for this gateway, under the shared per-order
++    // lock, before anything is sent. An order that has an Asaas charge, or any failure here, sends nothing.
++    if (!(await legacyGatewayIssueAllowed(supabase, order.id, "infinitepay"))) {
++      return new Response(
++        JSON.stringify({ error: GATEWAY_CONFLICT_MESSAGE }),
++        { status: 409, headers: { ...corsHeaders, "Content-Type": "application/json" } },
++      );
++    }
++
+     const payload: Record<string, unknown> = {
+       handle,
+       items,
+--- aplicada: claim_checkout_payment (0072 -> 0103)
++++ proposta: claim_checkout_payment (0072 -> 0103)
+@@ -13,4 +13,9 @@
+   VALUES(o.store_owner_id,o.customer_id,encode(extensions.gen_random_bytes(32),'hex'),o.id,CASE WHEN o.card_payment_id IS NOT NULL OR o.pix_payment_id IS NOT NULL THEN 'pending' ELSE 'ready' END,o.card_payment_id) RETURNING * INTO a;
+  END IF;
++ -- 0103: exclusividade entre gateways. Sob o bloqueio do pedido, uma tentativa que ainda nao foi enviada nunca avanca
++ -- (nem e criada) quando o pedido ja tem uma cobranca Asaas, em qualquer situacao. Tentativas ja enviadas seguem inalteradas.
++ IF a.state='ready' AND EXISTS(SELECT 1 FROM public.store_charges c WHERE c.order_id=p_order_id) THEN
++  RAISE EXCEPTION 'order_gateway_conflict: pedido com cobranca em outro meio de pagamento' USING ERRCODE='42501';
++ END IF;
+  IF a.gateway IS NOT NULL AND a.gateway IS DISTINCT FROM p_gateway THEN RAISE EXCEPTION 'Gateway do pedido já definido'; END IF;
+  IF o.payment_status='approved' OR o.pix_payment_status='approved' THEN
+
+--- aplicada: reserve_asaas_charge (0098 -> 0103)
++++ proposta: reserve_asaas_charge (0098 -> 0103)
+@@ -9,4 +9,6 @@
+   PERFORM public._assert_asaas_financial_executor();
+   PERFORM public._lock_asaas_customer_scope(p_actor, p_store_id, p_environment, p_account_id);
++  -- 0103: mesmo bloqueio por pedido usado pelo checkout, sempre antes do bloqueio da linha do pedido.
++  PERFORM pg_advisory_xact_lock(hashtextextended(p_order_id::text, 0));
+ 
+   -- FOR UPDATE: amount, customer and financial situation cannot change while the reservation is decided,
+@@ -57,13 +59,12 @@
+   END IF;
+   -- Conflicts with the existing payment means (read only; the gateways are not modified).
+-  -- The order lock protects this decision only until commit: it does not, by itself, keep another gateway
+-  -- from taking a payment afterwards. That exclusivity must be validated before the first charge POST.
++  -- 0103: any payment record of another gateway blocks, whatever its state (rejected, cancelled and expired
++  -- included); the checkout and the legacy gateways refuse, under the same locks, an order that has a charge here.
+   IF o.pix_payment_id IS NOT NULL OR coalesce(o.pix_payment_status, 'pending') <> 'pending'
+      OR o.boleto_payment_id IS NOT NULL OR o.boleto_payment_status IS NOT NULL
+      OR o.card_payment_id IS NOT NULL
+-     OR EXISTS (SELECT 1 FROM public.pix_payments x WHERE x.order_id = p_order_id AND x.status IN ('pending','approved'))
++     OR EXISTS (SELECT 1 FROM public.pix_payments x WHERE x.order_id = p_order_id)
+      OR EXISTS (SELECT 1 FROM public.boleto_payments b WHERE b.order_id = p_order_id)
+-     OR EXISTS (SELECT 1 FROM public.checkout_payment_attempts t WHERE t.order_id = p_order_id
+-                AND t.state IN ('ready','submitting','unknown','pending','approved')) THEN
++     OR EXISTS (SELECT 1 FROM public.checkout_payment_attempts t WHERE t.order_id = p_order_id) THEN
+     RETURN jsonb_build_object('state', 'payment_conflict');
+   END IF;
+
+--- aplicada: claim_asaas_charge_send (0101 -> 0103)
++++ proposta: claim_asaas_charge_send (0101 -> 0103)
+@@ -15,4 +15,6 @@
+     WHERE id = p_charge_id AND store_id = p_store_id AND environment = p_environment AND store_asaas_account_id = p_account_id;
+   IF NOT FOUND THEN RETURN jsonb_build_object('state', 'not_found'); END IF;
++  -- 0103: mesmo bloqueio por pedido usado pelo checkout, sempre antes do bloqueio da linha do pedido.
++  PERFORM pg_advisory_xact_lock(hashtextextended(v_order::text, 0));
+   SELECT * INTO o FROM public.orders WHERE id = v_order AND store_owner_id = p_store_id FOR UPDATE;
+   IF NOT FOUND THEN RETURN jsonb_build_object('state', 'not_found'); END IF;
+@@ -46,8 +48,7 @@
+      OR o.boleto_payment_id IS NOT NULL OR o.boleto_payment_status IS NOT NULL
+      OR o.card_payment_id IS NOT NULL
+-     OR EXISTS (SELECT 1 FROM public.pix_payments x WHERE x.order_id = o.id AND x.status IN ('pending','approved'))
++     OR EXISTS (SELECT 1 FROM public.pix_payments x WHERE x.order_id = o.id)
+      OR EXISTS (SELECT 1 FROM public.boleto_payments b WHERE b.order_id = o.id)
+-     OR EXISTS (SELECT 1 FROM public.checkout_payment_attempts t WHERE t.order_id = o.id
+-                AND t.state IN ('ready','submitting','unknown','pending','approved')) THEN
++     OR EXISTS (SELECT 1 FROM public.checkout_payment_attempts t WHERE t.order_id = o.id) THEN
+     RETURN jsonb_build_object('state', 'payment_conflict', 'chargeId', ch.id);
+   END IF;
+

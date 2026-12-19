@@ -1,0 +1,54 @@
+ok   A01 the five replica functions (checkout claim/record/apply, Asaas reserve/send claim) have the exact bodies read on the hosted database
+ok   A02 only 3 function replacements and 1 new function with its own revoke/grant: no table, column, constraint, trigger, policy, data statement, role or owner change
+ok   A03 each replaced function is the applied migration text plus only the marked 0103 lines (lock, refusal, state-independent conflict)
+ok   A04 pre-application conference: the structural rows hold on the replica (rows naming hosted hashes are conferred on the hosted database)
+ok   A05 the checkout claim differs from the homologated body: proposal refused (ASAAS_0103_PRECONDITION_FAILED), full rollback
+ok   A06 an order already has an Asaas charge and a checkout attempt: proposal refused (ASAAS_0103_PREEXISTING_GATEWAY_CONFLICT), full rollback
+ok   A07 signed-in users would execute the legacy claim: proposal refused (ASAAS_0103_GATE_FUNCTION_NOT_SAFE), full rollback
+ok   A08 the Asaas reservation would not take the per-order lock: proposal refused (ASAAS_0103_FUNCTION_NOT_AS_EXPECTED), full rollback
+ok   A09 before 0103 (the gap): an order reserved by Asaas is still authorized for a checkout PIX send
+ok   A10 the proposal applies in one transaction with every structural check passing
+ok   A11 post-application conference: the structural rows hold on the replica
+ok   A12 every other function, and the owner, privileges, signature and settings of the three replaced ones, tables, constraints, triggers, indexes and policies are byte-identical
+ok   A13 a second application is refused
+ok   B01 Asaas charge reserved: PIX (Mercado Pago, PagBank), legacy boleto and InfinitePay are all refused; no attempt is created; the charge is untouched
+ok   B02 Asaas charge reservation expired: PIX (Mercado Pago, PagBank), legacy boleto and InfinitePay are all refused; no attempt is created; the charge is untouched
+ok   B03 Asaas charge sending: PIX (Mercado Pago, PagBank), legacy boleto and InfinitePay are all refused; no attempt is created; the charge is untouched
+ok   B04 Asaas charge unknown: PIX (Mercado Pago, PagBank), legacy boleto and InfinitePay are all refused; no attempt is created; the charge is untouched
+ok   B05 Asaas charge blocked: PIX (Mercado Pago, PagBank), legacy boleto and InfinitePay are all refused; no attempt is created; the charge is untouched
+ok   B06 Asaas charge linked: PIX (Mercado Pago, PagBank), legacy boleto and InfinitePay are all refused; no attempt is created; the charge is untouched
+ok   B07 Asaas charge confirmed: PIX (Mercado Pago, PagBank), legacy boleto and InfinitePay are all refused; no attempt is created; the charge is untouched
+ok   B08 Asaas charge settled: PIX (Mercado Pago, PagBank), legacy boleto and InfinitePay are all refused; no attempt is created; the charge is untouched
+ok   B09 Asaas charge overdue: PIX (Mercado Pago, PagBank), legacy boleto and InfinitePay are all refused; no attempt is created; the charge is untouched
+ok   B10 Asaas charge cancelled: PIX (Mercado Pago, PagBank), legacy boleto and InfinitePay are all refused; no attempt is created; the charge is untouched
+ok   B11 Asaas charge refunded: PIX (Mercado Pago, PagBank), legacy boleto and InfinitePay are all refused; no attempt is created; the charge is untouched
+ok   B12 Asaas charge linked: a card payment and a card status call are refused and create nothing
+ok   B13 visitor order holding a not-yet-sent attempt and an Asaas charge (forced by fixture): the visitor capability does not obtain a send
+ok   B14 an attempt that was already sent keeps answering its status (never a new send), so its reconciliation is not broken
+ok   C01 checkout attempt in any of its 8 states (rejected, cancelled and expired included): no Asaas reservation
+ok   C02 PIX payment record in any status (expired and cancelled included): no Asaas reservation
+ok   C03 legacy boleto record or card payment reference: no Asaas reservation
+ok   C04 order without attempt claimed for the legacy boleto or InfinitePay: a reservation is persisted before any send (order row unchanged) and Asaas is refused afterwards
+ok   C05 a record of another gateway appearing after the reservation (forced by fixture): the Asaas send claim is refused, the authorization is not consumed, nothing is sent
+ok   C06 the same with an expired PIX record: send claim refused
+ok   D01 Asaas reservation still open in its transaction: the checkout waits for it (1.12s) and is then refused
+ok   D02 checkout claim still open in its transaction: the Asaas reservation waits for it (1.11s) and is then refused
+ok   D03 legacy boleto claim still open: the Asaas reservation waits (1.11s) and is refused
+ok   D04 Asaas reservation still open: the legacy boleto and InfinitePay claims wait (1.12s, 1.12s) and are refused; nothing is persisted
+ok   D05 Asaas send claim (the step right before the provider call) still open: checkout and legacy wait (1.12s, 1.12s) and are refused
+ok   D06 16 orders, each with Asaas reservation, checkout PIX, legacy boleto and InfinitePay fired together: exactly one side wins every time (Asaas 8, others 8), never both
+ok   D07 triple simultaneous click on the checkout payment, 8 orders: exactly one send is authorized each time (idempotency preserved)
+ok   D08 triple simultaneous Asaas reservation and triple simultaneous send claim, 8 orders: exactly one reservation and exactly one send claim each time
+ok   D09 no deadlock was reported in any call of this run (single lock order: account scope, order lock, order row, attempt/charge)
+ok   E01 an Asaas charge of one order blocks only that order: another order of the same store and orders of another store pay normally
+ok   E02 order that never used Asaas: PIX claim, second click without a second send, same idempotency key, pending and approved results applied exactly as before
+ok   E03 visitor order without Asaas: the capability token still authorizes the card payment and a wrong token is still refused
+ok   E04 checkout order claimed for the legacy boleto, twice: allowed, its existing attempt is reused untouched and nothing is duplicated
+ok   E05 the legacy claim accepts only its two gateways and an existing order; visitors and signed-in users cannot execute it nor the three replaced functions
+ok   E06 order that uses only Asaas: reservation, authorization, send claim and linking work as before; a new reservation only reports the existing charge
+ok   E07 across the whole run the only orders on both sides are the two forced by fixture (B13, C05); no function changed the status or payment status of an order with an Asaas charge
+ok   F01 the reversal is refused while an Asaas reservation is open or being sent
+ok   F02 manual reversal: the three functions return byte-identical to the homologated bodies, the new function is removed, every other object and all data are unchanged
+ok   F03 after the reversal the proposal re-checks its preconditions (here it refuses because of the order forced onto both sides)
+
+52/52 checks passed

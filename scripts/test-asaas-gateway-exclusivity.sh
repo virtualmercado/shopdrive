@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Phase 6.4.1: tests the PROPOSED per-order claim of the legacy gateways (generate-boleto, create-infinitepay-checkout) in a staged copy.
+# Nothing under supabase/functions is modified (edits there deploy automatically). No network permission is granted.
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+STAGE="$(mktemp -d /tmp/asaas-gateway-exclusivity-XXXXXX)"
+mkdir -p "$STAGE/supabase/functions"
+cp -r "$ROOT/supabase/functions/_shared" "$STAGE/supabase/functions/"
+cp -r "$ROOT/docs/asaas-phase641-proposal/." "$STAGE/supabase/functions/"
+cd "$STAGE/supabase/functions"
+echo "== legacy gateway claim: fail-closed helper and position in the two handlers =="
+deno test --allow-read="$STAGE" --no-lock _shared/orderGatewayExclusivity_test.ts
+echo "== staged handlers differ from the deployed ones only by the claim =="
+for f in generate-boleto create-infinitepay-checkout; do
+  diff <(grep -v -e 'orderGatewayExclusivity' "$f/index.ts" | python3 -c "
+import sys,re
+t=sys.stdin.read()
+t=re.sub(r'    // Asaas x existing gateways \(migration 0103\).*?\n    }\n\n','',t,flags=re.S)
+sys.stdout.write(t)") "$ROOT/supabase/functions/$f/index.ts" && echo "ok $f"
+done

@@ -1,0 +1,13 @@
+== legacy gateway claim: fail-closed helper and position in the two handlers ==
+Check _shared/orderGatewayExclusivity_test.ts
+running 4 tests from ./_shared/orderGatewayExclusivity_test.ts
+only an explicit clear from the database allows the external send ... ok (873µs)
+an order with an Asaas charge is refused ... ok (74µs)
+every other answer fails closed: nothing may be sent ... ok (601µs)
+in both staged handlers the claim comes before the only external send and refuses with 409 ... ok (3ms)
+
+ok | 4 passed | 0 failed (11ms)
+
+== staged handlers differ from the deployed ones only by the claim ==
+ok generate-boleto
+ok create-infinitepay-checkout
