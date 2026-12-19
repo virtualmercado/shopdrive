@@ -1,34 +1,57 @@
 --- a/src/pages/Checkout.tsx
 +++ b/src/pages/Checkout.tsx
-@@ -801,7 +801,10 @@
+@@ -801,7 +801,15 @@
          p_items: orderItemsPayload as any,
        });
        let activeAttempt: CheckoutAttempt | null = null;
 -      const securePaymentFlow = (formData.payment_method === 'cartao_credito' && creditCardGateway === 'mercadopago') || (formData.payment_method === 'pix' && (pixGateway === 'mercadopago' || pixGateway === 'pagbank'));
-+      // Visitor paying through InfinitePay: the order is created with the same order-bound capability used by PIX and card,
-+      // so the link can only be requested by the checkout that created the order.
-+      const guestInfinitepayFlow = isGuestOrder && ((formData.payment_method === 'pix' && pixGateway === 'infinitepay') || (formData.payment_method === 'cartao_credito' && creditCardGateway === 'infinitepay' && !cardTokenData));
-+      const securePaymentFlow = guestInfinitepayFlow || (formData.payment_method === 'cartao_credito' && creditCardGateway === 'mercadopago') || (formData.payment_method === 'pix' && (pixGateway === 'mercadopago' || pixGateway === 'pagbank'));
++      // Visitor paying by boleto or through InfinitePay: the order is created with the same order-bound capability used by
++      // PIX and card, so the charge can only be requested by the checkout that created the order.
++      const guestLegacyFlow = isGuestOrder && ((formData.payment_method === 'boleto' && !!paymentSettings?.boleto_enabled) || (formData.payment_method === 'pix' && pixGateway === 'infinitepay') || (formData.payment_method === 'cartao_credito' && creditCardGateway === 'infinitepay' && !cardTokenData));
++      // The capability is only needed to request the charge: afterwards this checkout session keeps behaving as before.
++      const takeLegacyCapability = () => {
++        const held = guestLegacyFlow && attemptKey ? loadCheckoutAttempt(attemptKey) : null;
++        return { token: held?.guestPaymentToken, release: () => { if (held && !held.state) finishAttempt(); } };
++      };
++      const securePaymentFlow = guestLegacyFlow || (formData.payment_method === 'cartao_credito' && creditCardGateway === 'mercadopago') || (formData.payment_method === 'pix' && (pixGateway === 'mercadopago' || pixGateway === 'pagbank'));
        const createCheckoutOrder = async (status: string, paymentStatus = getPaymentStatus(formData.payment_method)) => {
          const payload = buildCheckoutOrderPayload(status, paymentStatus);
          // Resume the same capability after errors/refresh; never persist a card token.
-@@ -1053,6 +1056,7 @@
+@@ -1053,6 +1061,7 @@
            toast.info("Você será direcionado para o checkout seguro da InfinitePay para concluir o pagamento.");
  
            const redirectUrl = `${window.location.origin}${storePath(`/pedido-confirmado/${order.id}`)}`;
-+          const paymentCapability = attemptKey ? loadCheckoutAttempt(attemptKey) : null;
++          const capability = takeLegacyCapability();
  
            const ipResp = await supabase.functions.invoke("create-infinitepay-checkout", {
              body: {
-@@ -1070,8 +1074,11 @@
+@@ -1070,8 +1079,10 @@
                  phone_number: formData.customer_phone,
                },
                redirect_url: redirectUrl,
-+              guest_payment_token: guestInfinitepayFlow ? paymentCapability?.guestPaymentToken : undefined,
++              guest_payment_token: capability.token,
              },
            });
-+          // The capability was only needed to request the link: this checkout session keeps behaving as before.
-+          if (guestInfinitepayFlow && paymentCapability && !paymentCapability.state) finishAttempt();
++          capability.release();
  
            if (ipResp.error || !ipResp.data?.checkout_url) {
              console.error("InfinitePay error:", ipResp.error, ipResp.data);
+@@ -1114,6 +1125,7 @@
+       if (formData.payment_method === "boleto" && paymentSettings?.boleto_enabled) {
+         try {
+           console.log("Generating boleto for order:", order.id);
++          const capability = takeLegacyCapability();
+           
+           const boletoResponse = await supabase.functions.invoke("generate-boleto", {
+             body: {
+@@ -1133,8 +1145,10 @@
+                 state: formData.state,
+               },
+               description: `Pedido ${order.order_number || order.id.substring(0, 8)}`,
++              guestPaymentToken: capability.token,
+             },
+           });
++          capability.release();
+ 
+           if (boletoResponse.error) {
+             console.error("Boleto generation error:", boletoResponse.error);

@@ -31,7 +31,7 @@ export function createClient(_url: string, _key: string) {
     if (name === 'has_role') return Promise.resolve({ data: w.admins.includes(args._user_id), error: null });
     if (name === 'claim_order_legacy_gateway_issue') {
       if (w.claim) return Promise.resolve(w.claim(args));
-      if (args.p_gateway === 'infinitepay' && !authorized(w, { ...args, p_method: w.order?.payment_method ?? null })) return Promise.resolve({ data: { state: 'not_authorized' }, error: null });
+      if (!authorized(w, { ...args, p_method: w.order?.payment_method ?? null })) return Promise.resolve({ data: { state: 'not_authorized' }, error: null });
       return Promise.resolve({ data: { state: w.asaasCharge ? 'gateway_conflict' : 'clear' }, error: null });
     }
     return Promise.resolve({ data: null, error: null });

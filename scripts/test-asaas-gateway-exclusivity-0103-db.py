@@ -1,7 +1,8 @@
 """Asaas Phase 6.4.1, proposed migration 0103 (per-order exclusivity between Asaas and the existing gateways).
 Disposable localhost PostgreSQL only, replica of the hosted roles with 0092-0102 applied, synthetic data.
 No hosted database, credential, gateway call or real record. Nothing here applies the proposal anywhere else.
-Focused on: both directions, every charge and attempt state, real concurrency, double clicks, isolation, preservation, reversal.
+Focused on: both directions, every charge and attempt state, real concurrency, double clicks, isolation, preservation, reversal,
+and the order authorization required by the boleto and InfinitePay claim.
 """
 import hashlib, importlib.util, json, sys, threading, time
 from pathlib import Path
@@ -298,7 +299,7 @@ def main():
     # ---------------- E. Isolation and preservation ----------------
     o1, c1 = charge_in('linked'); o2 = order(); os2 = order(store=STORE2)
     a, b = claim(o2), claim(os2, user=STORE2)
-    record(a.get('charge') is True and b.get('charge') is True and gate(order(store=STORE2, method='boleto')).get('state') == 'clear',
+    record(a.get('charge') is True and b.get('charge') is True and gate(order(store=STORE2, method='boleto'), user=STORE2).get('state') == 'clear',
            'E01 an Asaas charge of one order blocks only that order: another order of the same store and orders of another store pay normally', (a, b))
     o = order(method='pix')
     s1 = claim(o); s2 = claim(o)
@@ -385,6 +386,39 @@ def main():
     g = guest_order('card-guest', method='cartao_credito'); cg = claim(g, method='cartao_credito', user=None, token=sha('card-guest')); cg2 = claim(g, method='cartao_credito', user=None, token=sha('card-guest'))
     record(cg.get('state') == 'submitting' and cg.get('charge') is True and cg2.get('charge') is False,
            'G09 legitimate visitor attempt of the existing gateways: first click authorized to send, second click never sends again', (cg, cg2))
+
+    # ---------------- H. Final adjustment: the Mercado Pago boleto requires the same order authorization ----------------
+    o = guest_order('boleto-one', method='boleto'); other = guest_order('boleto-two', method='boleto'); before = attempts(o, KEEP)
+    bare = order(method='boleto', guest=True, assoc=False)  # recent unpaid visitor order with no capability: the former two-hour rule
+    bad = [gate(o, user=None, token=None), gate(o, user=None, token='0' * 64), gate(o, user=None, token=sha('boleto-two')), gate(o, user=None, token='boleto-one'),
+           gate(o, user=STRANGER), gate(o, user=CUSTOMER), gate(bare, user=None, token=None), gate(bare, user=None, token=sha('boleto-one'))]
+    record(all(b.get('state') == 'not_authorized' for b in bad) and attempts(o, KEEP) == before and attempts(bare) == '0' and attempts(other, "concat_ws('|', state, gateway IS NULL)") == 'ready|t',
+           'H01 visitor order, boleto: order id alone, wrong token, token of another order, raw token, unrelated user, another store owner, and a recent unpaid visitor order without capability are all refused; nothing is marked or created', bad)
+    ok = gate(o, user=None, token=sha('boleto-one')); again = gate(o, user=None, token=sha('boleto-one'))
+    record(ok.get('state') == 'clear' and again.get('state') == 'clear' and attempts(o) == '1' and attempts(o, "concat_ws('|', state, gateway, token_hash)") == 'ready|mercadopago_boleto|' + sha('boleto-one') and charges(o) == '0',
+           'H02 visitor with the capability bound to the order: boleto authorized without any account; a new try on the same order after a provider failure is authorized again on the same single record', (ok, again))
+    got = {}
+    for who, uid in (('customer', CUSTOMER), ('store owner', STORE), ('administrator', MASTER), ('unrelated user', STRANGER), ('no identity', None)):
+        o = order(method='boleto', assoc=False); fixture(f"UPDATE public.orders SET customer_id = '{CUSTOMER}' WHERE id = '{o}';")
+        got[who] = (gate(o, user=uid).get('state'), attempts(o, "count(*) || '|' || coalesce(max(state || '|' || gateway), '')"))
+    record(got == {'customer': ('clear', '1|ready|mercadopago_boleto'), 'store owner': ('clear', '1|ready|mercadopago_boleto'), 'administrator': ('clear', '1|ready|mercadopago_boleto'),
+                   'unrelated user': ('not_authorized', '0|'), 'no identity': ('not_authorized', '0|')},
+           'H03 signed-in order, boleto: its customer, the store owner and an administrator are authorized; an unrelated user or no identity is refused and nothing is created', got)
+    o, c = charge_in('linked'); before = p2.one(c)
+    r1, r2 = gate(o, user=STRANGER), gate(o, user=None, token='0' * 64)
+    record(r1.get('state') == 'not_authorized' and r2.get('state') == 'not_authorized' and gate(o).get('state') == 'gateway_conflict' and attempts(o) == '0' and p2.one(c) == before,
+           'H04 boleto: an unauthorized caller learns nothing about an Asaas charge; the authorized caller gets the conflict and nothing is written', (r1, r2))
+    fixture(f"UPDATE {AT} SET expires_at = now() - interval '1 minute' WHERE order_id = '{other}';")
+    late = gate(other, user=None, token=sha('boleto-two'))
+    # A definitive failure leaves only its own order marked: the same visitor and the same customer start a new order on any gateway.
+    failed = guest_order('gone-wrong'); f1 = gate(failed, 'infinitepay', user=None, token=sha('gone-wrong'))
+    n1 = guest_order('next-pix'); n2 = guest_order('next-card', method='cartao_credito'); n3 = guest_order('next-boleto', method='boleto')
+    c1, c2, c3 = claim(n1, user=None, token=sha('next-pix')), claim(n2, method='cartao_credito', user=None, token=sha('next-card')), gate(n3, user=None, token=sha('next-boleto'))
+    s1 = order(method='boleto', assoc=False); fixture(f"UPDATE public.orders SET customer_id = '{CUSTOMER}' WHERE id = '{s1}';"); gate(s1, user=CUSTOMER)
+    s2 = order(method='pix', assoc=False); fixture(f"UPDATE public.orders SET customer_id = '{CUSTOMER}' WHERE id = '{s2}';"); c4 = claim(s2, user=CUSTOMER)
+    record(late.get('state') == 'not_authorized' and f1.get('state') == 'clear' and c1.get('charge') is True and c2.get('charge') is True and c3.get('state') == 'clear' and c4.get('charge') is True
+           and gate(failed, 'infinitepay', user=None, token=sha('gone-wrong')).get('state') == 'clear',
+           'H05 after a definitive failure only that order stays marked: the same order may be retried on its own gateway, and the next order of the same visitor or customer is authorized on PIX, card and boleto; an expired capability is refused', (late, f1, c1, c2, c3, c4))
 
     # ---------------- F. Reversal ----------------
     pr = h.runtext(PG, ROLLBACK.read_text())

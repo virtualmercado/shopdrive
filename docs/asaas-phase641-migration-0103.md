@@ -1,6 +1,6 @@
 # Asaas — Fase 6.4.1 — Migration 0103 (exclusividade transacional entre gateways)
 
-Situação em 19/12/2026 (proposta refinada): **preparada e testada; nada aplicado, implantado ou publicado; nenhuma chamada ao Asaas.**
+Situação em 19/12/2026 (ajuste final, seção 8 prevalece sobre as seções 3, 5 e 6 onde divergirem): **preparada e testada; nada aplicado, implantado ou publicado; nenhuma chamada ao Asaas.**
 
 ## 1. Caminhos efetivos de emissão (lidos no código e no banco)
 
@@ -82,3 +82,61 @@ Reversão: manual, nunca automática; primeiro as duas funções de borda, depoi
 **Estoque.** Reservado na criação do pedido; aprovação não movimenta estoque. `trg_orders_restore_variant_stock` devolve uma única vez quando `status` ou `payment_status` entra em cancelado/expirado/recusado/**refunded**/chargeback.
 
 **Pontos a definir na 6.4.2.** (a) aprovar o pedido em `confirmed` ou só em `settled`; (b) se estorno Asaas deve levar `payment_status = refunded` (devolveria estoque) ou ficar só no financeiro; (c) aplicar na mesma transação do evento, sob o bloqueio por pedido criado aqui, e só para pedido ainda `pending/pending`; (d) tarifa: `fee_amount` permanece nulo, nunca inferido por bruto − líquido.
+
+## 8. Ajuste final (19/12/2026) — autorização do boleto, tela de checkout e implantação coordenada
+
+Nada aplicado, implantado ou publicado. O SQL mudou: o SHA anterior (`91fbf6d6…19b1`) deixa de valer.
+
+### 8.1 Hashes definitivos
+
+| Arquivo | SHA-256 |
+|---|---|
+| `docs/asaas-phase641-migration-0103-proposal.sql` (412 linhas, 30.561 bytes) | `e61d4a0098f61fe7c847562d048f9fda9ab9f9dd7b4414c34e98e35954c23e2d` |
+| `docs/asaas-phase641-migration-0103-rollback.sql` (inalterado) | `bc0cf037a4a98371eb2439492feddae97660964b9bb97cc24a00607d547f3fd9` |
+| `docs/asaas-phase641-0103-pre-conference.sql` (inalterado) | `ac3cb790f2c7d7a02ad42ef8fd75c9acbfe0b918a7e2d073c3738648534970d6` |
+| `docs/asaas-phase641-0103-post-conference.sql` (inalterado) | `d06f4a463f6dea173de5a3ef0b525689ba487d6bf8371664c4e1799b779bc605` |
+| `_shared/orderGatewayExclusivity.ts` | `174b78e2180828109a035be9380dc58a9d42cadc84b0a058559839934322a62c` |
+| `generate-boleto/index.ts` | `a0717daf6641ab4db983903dc6181dd687bfbde17e06cf578cafc5946621e420` |
+| `create-infinitepay-checkout/index.ts` (inalterado) | `95f9030cb90fd9ffdf7bd2743b004999b6ec693912b4a500ce874abdb3b855e5` |
+| `frontend/Checkout.tsx.patch` (5 trechos, +15 linhas) | `3ce8fcf6b4d517d326a3a0f3a539ff64ddb9c47eb623f5d86f5b3fcbccce3fce` |
+
+Diferenças completas: `docs/asaas-phase641-final-differences.diff`.
+
+### 8.2 Boleto de visitante
+
+- `generate-boleto` passa a exigir a mesma autorização de PIX, cartão e InfinitePay: cliente do pedido, dono da loja, administrador ou a capacidade do visitante vinculada ao pedido e à loja. A regra antiga (pedido de visitante recente e não pago, só pelos ids) foi removida.
+- A verificação acontece duas vezes: na função, antes de revelar qualquer coisa, e no banco, dentro da reserva (`claim_order_legacy_gateway_issue` agora exige a autorização para os dois gateways; era só para o InfinitePay). Sem identidade a função auxiliar nem consulta o banco.
+- Pedido desconhecido, de outra loja, de terceiro ou com cobrança Asaas: mesma resposta 403, sem reserva nem envio.
+- Requisição de visitante sem nenhuma capacidade (página de checkout aberta antes desta versão): nada é consultado, reservado ou enviado; a resposta é sempre a mesma, qualquer que seja o pedido, e traz o aviso "Atualize esta página para concluir o pagamento. Seu carrinho será mantido e nenhuma cobrança foi gerada.", que a tela antiga já exibe. Não é um caminho de compatibilidade: nenhum boleto é emitido.
+- Para visitantes mantém-se a recusa de pedido já pago ou cancelado.
+
+### 8.3 Tela de checkout (não aplicada em `src/`)
+
+Um único trecho decide o caso "visitante pagando por boleto ou InfinitePay"; nele o pedido é criado com a capacidade já usada por PIX e cartão, ela é enviada ao pedir o boleto ou o link e descartada em seguida. Cliente autenticado, PIX, cartão, WhatsApp, frete, criação de pedido e estoque não mudam.
+
+### 8.4 Testes diretamente afetados
+
+- Banco descartável: **67/67** (`docs/asaas-phase641-0103-db-test-output.txt`); novas H01–H05: boleto recusado só com ids, token errado, de outro pedido, vencido, terceiro; autorizado com a capacidade, para cliente, dono e administrador; terceiro não descobre cobrança Asaas; após falha definitiva só aquele pedido fica marcado (mesmo pedido pode tentar de novo no mesmo gateway; o pedido seguinte do mesmo visitante ou cliente é autorizado em PIX, cartão e boleto).
+- Funções executadas com banco e provedores simulados, sem rede: **19/19** (`docs/asaas-phase641-0103-deno-test-output.txt`).
+- Navegador, cópia isolada com a alteração da tela, dados fictícios, toda requisição externa bloqueada: **15/15** (`docs/asaas-phase641-checkout-browser-test-output.txt`, `scripts/test-checkout-legacy-capability.sh`): boleto e InfinitePay para visitante e cliente, em 1280x1800 e 390x844; nova tentativa após falha (boleto, InfinitePay, e boleto seguido de PIX); aviso de atualização com carrinho mantido após recarregar; PIX de visitante e de cliente e WhatsApp inalterados.
+- Não exercitado em navegador: cartão Mercado Pago (não alterado) e a página antiga recebendo a resposta nova (o trecho que exibe o aviso é o mesmo, inalterado).
+
+### 8.5 Sequência de implantação (após aprovação expressa por SHA)
+
+1. Reconferir SHA e conferência prévia (9/9, leitura).
+2. Aplicar a 0103; conferência posterior (8/8). Compatível com as funções e a tela atuais: nenhuma delas chama a função nova.
+3. Implantar `generate-boleto` e `create-infinitepay-checkout` (com `_shared/orderGatewayExclusivity.ts`).
+4. Imediatamente depois, aplicar a alteração em `src/pages/Checkout.tsx` e publicar o frontend.
+5. Emissão Asaas permanece fechada.
+
+Por que funções antes da tela: tela nova com função antiga criaria pedido de visitante com registro não marcado, que a rotina horária cancelaria em 24 h mesmo com boleto ou link em aberto. Esse estado é evitável e esta ordem o elimina. O estado inverso (função nova, tela antiga) existe de qualquer forma enquanto houver páginas abertas ou em cache.
+
+Visitante com a página antiga aberta, depois do passo 3: clientes autenticados não são afetados; o visitante que escolher boleto vê o aviso de atualização; o que escolher InfinitePay vê a mensagem genérica já existente ("Tente novamente ou escolha outro método"), porque a tela antiga não exibe texto do servidor nesse caminho. Em ambos nenhuma cobrança é gerada, o carrinho fica guardado no navegador e, ao recarregar, a página nova conclui o pagamento. O pedido criado pela página antiga fica pendente e sem cobrança, como já ocorre hoje em qualquer falha desses dois meios. PIX, cartão e WhatsApp da página antiga seguem funcionando.
+
+Reversão (manual): tela primeiro (republicar a versão anterior), depois as duas funções, por último o SQL de rollback.
+
+### 8.6 Observações
+
+- Hoje, visitante sem e-mail informado não consegue boleto: a função exige nome e e-mail e a tela só pede e-mail ao visitante no cartão. Regra existente, não alterada.
+- Pendência da Fase 6.4.4 (liberação administrativa de reservas) mantida.
+

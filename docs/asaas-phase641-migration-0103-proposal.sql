@@ -9,7 +9,7 @@
 --      antes da linha do pedido, e recusam qualquer registro de outro gateway, em qualquer situacao.
 --   4. claim_order_legacy_gateway_issue (nova, somente backend): reivindicacao por pedido para os caminhos que hoje
 --      enviam sem reserva previa (boleto Mercado Pago e link InfinitePay), a ser chamada antes do envio externo.
---      Para o InfinitePay exige, dentro da propria funcao, a autorizacao do checkout sobre o pedido e sua loja.
+--      Para ambos exige, dentro da propria funcao, a autorizacao do checkout sobre o pedido e sua loja.
 --   5. expire_abandoned_checkout_attempts (rotina horaria existente): deixa de encerrar um pedido cujo registro foi
 --      entregue ao boleto ou ao InfinitePay; para as tentativas nunca enviadas de PIX e cartao nada muda.
 -- Ordem unica de bloqueios: [escopo da subconta, so no Asaas] -> bloqueio por pedido -> linha do pedido ->
@@ -44,7 +44,7 @@ BEGIN
   IF to_regprocedure('public.claim_order_legacy_gateway_issue(uuid,uuid,text,text)') IS NOT NULL THEN
     RAISE EXCEPTION 'ASAAS_0103_ALREADY_APPLIED' USING ERRCODE = '55000';
   END IF;
-  -- A autorizacao do checkout, reutilizada pela reivindicacao do InfinitePay, tem de existir e ser somente backend.
+  -- A autorizacao do checkout, reutilizada pela reivindicacao do boleto e do InfinitePay, tem de existir e ser somente backend.
   IF to_regprocedure('public.authorize_checkout_payment(uuid,uuid,text,text)') IS NULL
      OR has_function_privilege('anon', 'public.authorize_checkout_payment(uuid,uuid,text,text)', 'EXECUTE')
      OR has_function_privilege('authenticated', 'public.authorize_checkout_payment(uuid,uuid,text,text)', 'EXECUTE') THEN
@@ -317,16 +317,14 @@ BEGIN
   PERFORM pg_advisory_xact_lock(hashtextextended(p_order_id::text, 0));
   SELECT * INTO o FROM public.orders WHERE id = p_order_id FOR UPDATE;
   IF NOT FOUND THEN RETURN jsonb_build_object('state', 'not_found'); END IF;
-  -- InfinitePay nao tem autorizacao propria: a mesma regra do checkout (cliente do pedido, dono da loja, administrador
+  -- Boleto Mercado Pago e link InfinitePay: a mesma regra do checkout (cliente do pedido, dono da loja, administrador
   -- ou a capacidade do visitante vinculada ao pedido e a loja) e exigida aqui, antes de revelar ou gravar qualquer coisa.
-  -- O boleto Mercado Pago mantem a autorizacao ja existente na propria funcao de borda.
-  IF p_gateway = 'infinitepay' THEN
-    BEGIN
-      PERFORM public.authorize_checkout_payment(p_order_id, p_user_id, p_token_hash, o.payment_method);
-    EXCEPTION WHEN insufficient_privilege THEN
-      RETURN jsonb_build_object('state', 'not_authorized');
-    END;
-  END IF;
+  -- Conhecer os identificadores do pedido e da loja nao autoriza nada.
+  BEGIN
+    PERFORM public.authorize_checkout_payment(p_order_id, p_user_id, p_token_hash, o.payment_method);
+  EXCEPTION WHEN insufficient_privilege THEN
+    RETURN jsonb_build_object('state', 'not_authorized');
+  END;
   -- Uma cobranca Asaas do pedido, em qualquer situacao, impede a emissao por outro gateway.
   IF EXISTS (SELECT 1 FROM public.store_charges c WHERE c.order_id = p_order_id) THEN
     RETURN jsonb_build_object('state', 'gateway_conflict');
@@ -349,7 +347,7 @@ END; $$;
 REVOKE ALL ON FUNCTION public.claim_order_legacy_gateway_issue(uuid, uuid, text, text) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.claim_order_legacy_gateway_issue(uuid, uuid, text, text) TO service_role;
 COMMENT ON FUNCTION public.claim_order_legacy_gateway_issue(uuid, uuid, text, text) IS
-  'Asaas x gateways existentes: reivindicacao por pedido antes do envio externo dos caminhos sem tentativa de checkout (boleto Mercado Pago, link InfinitePay); o InfinitePay exige a autorizacao do checkout sobre o pedido. Somente backend.';
+  'Asaas x gateways existentes: reivindicacao por pedido antes do envio externo dos caminhos sem tentativa de checkout (boleto Mercado Pago, link InfinitePay); ambos exigem a autorizacao do checkout sobre o pedido. Somente backend.';
 
 -- ----------------------------------------------------------------------------
 -- 5. Expiracao de tentativas abandonadas (texto da 0073 + exclusao dos registros entregues a um gateway legado).

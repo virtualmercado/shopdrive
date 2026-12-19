@@ -1,31 +1,31 @@
 == legacy gateway claim: fail-closed helper and position in the two handlers ==
 [0m[32mCheck[0m _shared/orderGatewayExclusivity_test.ts
 [0m[38;5;245mrunning 4 tests from ./_shared/orderGatewayExclusivity_test.ts[0m
-only an explicit clear from the database allows the external send ... [0m[32mok[0m [0m[38;5;245m(568µs)[0m
-an order with an Asaas charge is refused ... [0m[32mok[0m [0m[38;5;245m(84µs)[0m
-every other answer fails closed: nothing may be sent ... [0m[32mok[0m [0m[38;5;245m(285µs)[0m
-in both staged handlers the claim comes before the only external send and refuses with 409 ... [0m[32mok[0m [0m[38;5;245m(628µs)[0m
+only an explicit clear from the database allows the external send ... [0m[32mok[0m [0m[38;5;245m(784µs)[0m
+an order with an Asaas charge is refused ... [0m[32mok[0m [0m[38;5;245m(98µs)[0m
+every other answer fails closed: nothing may be sent ... [0m[32mok[0m [0m[38;5;245m(423µs)[0m
+in both staged handlers the claim comes before the only external send and refuses with 409 ... [0m[32mok[0m [0m[38;5;245m(1ms)[0m
 
-[0m[32mok[0m | 4 passed | 0 failed [0m[38;5;245m(4ms)[0m
+[0m[32mok[0m | 4 passed | 0 failed [0m[38;5;245m(8ms)[0m
 
 == the two staged handlers executed with simulated database and providers (no network permission) ==
-[0m[38;5;245mrunning 14 tests from ./_shared/legacyGatewayHandlers_test.ts[0m
-InfinitePay: the signed-in customer of the order is served; claim precedes the single send, the order is updated only afterwards ... [0m[32mok[0m [0m[38;5;245m(13ms)[0m
-InfinitePay: a visitor holding the capability of the order is served without any account ... [0m[32mok[0m [0m[38;5;245m(1ms)[0m
+[0m[38;5;245mrunning 15 tests from ./_shared/legacyGatewayHandlers_test.ts[0m
+InfinitePay: the signed-in customer of the order is served; claim precedes the single send, the order is updated only afterwards ... [0m[32mok[0m [0m[38;5;245m(14ms)[0m
+InfinitePay: a visitor holding the capability of the order is served without any account ... [0m[32mok[0m [0m[38;5;245m(3ms)[0m
 InfinitePay: the order id alone, a wrong, malformed or expired capability reserve and send nothing ... [0m[32mok[0m [0m[38;5;245m(2ms)[0m
-InfinitePay: third parties are refused: unrelated signed-in user, owner of another store, signed-in user on a visitor order, unknown order ... [0m[32mok[0m [0m[38;5;245m(790µs)[0m
-InfinitePay: the store owner and an administrator keep access ... [0m[32mok[0m [0m[38;5;245m(506µs)[0m
-InfinitePay: conflict with Asaas answers 409 and no emission request leaves ... [0m[32mok[0m [0m[38;5;245m(532µs)[0m
+InfinitePay: third parties are refused: unrelated signed-in user, owner of another store, signed-in user on a visitor order, unknown order ... [0m[32mok[0m [0m[38;5;245m(896µs)[0m
+InfinitePay: the store owner and an administrator keep access ... [0m[32mok[0m [0m[38;5;245m(660µs)[0m
+InfinitePay: conflict with Asaas answers 409 and no emission request leaves ... [0m[32mok[0m [0m[38;5;245m(676µs)[0m
 InfinitePay: any failure of the reservation prevents the send ... [0m[32mok[0m [0m[38;5;245m(1ms)[0m
-InfinitePay: legitimate behaviour preserved: values only from the order, paid order refused, unconfigured store not reserved, provider failure reported ... [0m[32mok[0m [0m[38;5;245m(1ms)[0m
+InfinitePay: legitimate behaviour preserved: values only from the order, paid order refused, unconfigured store not reserved, provider failure reported ... [0m[32mok[0m [0m[38;5;245m(713µs)[0m
 Boleto: the signed-in customer is served; claim precedes the single send, records are written only afterwards, amount from the order ... [0m[32mok[0m [0m[38;5;245m(1ms)[0m
-Boleto: the store owner, an administrator and the visitor checkout of a recent unpaid order keep working ... [0m[32mok[0m [0m[38;5;245m(627µs)[0m
-Boleto: third parties are refused before any reservation or send ... [0m[32mok[0m [0m[38;5;245m(493µs)[0m
-Boleto: conflict with Asaas answers 409 and no emission request leaves; any reservation failure prevents the send ... [0m[32mok[0m [0m[38;5;245m(884µs)[0m
-Boleto: legitimate behaviour preserved: disabled boleto is not reserved, provider failure and rejection write nothing ... [0m[32mok[0m [0m[38;5;245m(538µs)[0m
-harness: the simulated authorization follows the checkout rule ... [0m[32mok[0m [0m[38;5;245m(908µs)[0m
+Boleto: the store owner and an administrator keep access; a visitor holding the capability of the order is served without any account ... [0m[32mok[0m [0m[38;5;245m(1ms)[0m
+Boleto: knowing the order and store ids is not enough: wrong, malformed or expired capability reserve and send nothing ... [0m[32mok[0m [0m[38;5;245m(3ms)[0m
+Boleto: third parties are refused before any reservation or send, with the same answer as an unknown order ... [0m[32mok[0m [0m[38;5;245m(860µs)[0m
+Boleto: conflict with Asaas answers 409 and no emission request leaves; any reservation failure prevents the send ... [0m[32mok[0m [0m[38;5;245m(527µs)[0m
+Boleto: legitimate behaviour preserved: disabled boleto is not reserved, provider failure and rejection write nothing ... [0m[32mok[0m [0m[38;5;245m(534µs)[0m
+harness: the simulated authorization follows the checkout rule ... [0m[32mok[0m [0m[38;5;245m(381µs)[0m
 
-[0m[32mok[0m | 14 passed | 0 failed [0m[38;5;245m(31ms)[0m
+[0m[32mok[0m | 15 passed | 0 failed [0m[38;5;245m(40ms)[0m
 
-== staged generate-boleto differs from the deployed one only by the claim ==
-ok generate-boleto
+exit 0

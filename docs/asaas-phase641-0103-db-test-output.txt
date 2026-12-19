@@ -33,7 +33,7 @@ ok   C05 a record of another gateway appearing after the reservation (forced by 
 ok   C06 the same with an expired PIX record: send claim refused
 ok   D01 Asaas reservation still open in its transaction: the checkout waits for it (1.12s) and is then refused
 ok   D02 checkout claim still open in its transaction: the Asaas reservation waits for it (1.11s) and is then refused
-ok   D03 legacy boleto claim still open: the Asaas reservation waits (1.11s) and is refused
+ok   D03 legacy boleto claim still open: the Asaas reservation waits (1.12s) and is refused
 ok   D04 Asaas reservation still open: the legacy boleto and InfinitePay claims wait (1.12s, 1.12s) and are refused; nothing is persisted
 ok   D05 Asaas send claim (the step right before the provider call) still open: checkout and legacy wait (1.12s, 1.12s) and are refused
 ok   D06 16 orders, each with Asaas reservation, checkout PIX, legacy boleto and InfinitePay fired together: exactly one side wins every time (Asaas 8, others 8), never both
@@ -57,8 +57,14 @@ ok   G07 abandoned-attempt expiration (existing hourly job): a never-sent attemp
 ok   G10 existing order guard: an inconclusive PIX still blocks cancellation, while an order handed to InfinitePay or to the boleto can still be cancelled or confirmed by the store as today
 ok   G08 recovery of the existing gateways after 0103: an inconclusive PIX is still consulted without a new send and its confirmed result is still applied to the order
 ok   G09 legitimate visitor attempt of the existing gateways: first click authorized to send, second click never sends again
+ok   H01 visitor order, boleto: order id alone, wrong token, token of another order, raw token, unrelated user, another store owner, and a recent unpaid visitor order without capability are all refused; nothing is marked or created
+ok   H02 visitor with the capability bound to the order: boleto authorized without any account; a new try on the same order after a provider failure is authorized again on the same single record
+ok   H03 signed-in order, boleto: its customer, the store owner and an administrator are authorized; an unrelated user or no identity is refused and nothing is created
+ok   H04 boleto: an unauthorized caller learns nothing about an Asaas charge; the authorized caller gets the conflict and nothing is written
+ok   H05 after a definitive failure only that order stays marked: the same order may be retried on its own gateway, and the next order of the same visitor or customer is authorized on PIX, card and boleto; an expired capability is refused
 ok   F01 the reversal is refused while an Asaas reservation is open or being sent
 ok   F02 manual reversal: the three functions return byte-identical to the homologated bodies, the new function is removed, every other object and all data are unchanged
 ok   F03 after the reversal the proposal re-checks its preconditions (here it refuses because of the order forced onto both sides)
 
-62/62 checks passed
+67/67 checks passed
+exit 0

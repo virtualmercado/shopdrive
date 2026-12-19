@@ -127,22 +127,52 @@ Deno.test('Boleto: the signed-in customer is served; claim precedes the single s
   const w = world({ orderOver: { payment_method: 'boleto' } }); provider = mpOk; const r = await bo({ amount: 0.01 });
   const sent = JSON.parse(String(outbound[0]?.init.body ?? '{}'));
   ok(r.status === 200 && r.body.success === true && outbound.length === 1 && outbound[0].url === 'https://api.mercadopago.com/v1/payments' && sent.transaction_amount === 10, 'served', { r, sent });
-  ok(JSON.stringify(claims(w).map((c) => c[1])) === JSON.stringify([{ p_order_id: ORDER, p_user_id: null, p_token_hash: null, p_gateway: 'mercadopago_boleto' }]), 'claim', claims(w));
+  ok(JSON.stringify(claims(w).map((c) => c[1])) === JSON.stringify([{ p_order_id: ORDER, p_user_id: CUSTOMER, p_token_hash: null, p_gateway: 'mercadopago_boleto' }]), 'claim', claims(w));
   ok(before(w, 'rpc:claim_order_legacy_gateway_issue', 'fetch:api.mercadopago.com') && before(w, 'fetch:api.mercadopago.com', 'write:boleto_payments:insert') && before(w, 'write:boleto_payments:insert', 'write:orders:update'), 'order of operations', w.events);
   ok(!JSON.stringify([r.body, logs]).includes(SECRET), 'the store credential reaches neither the answer nor the logs');
 });
-Deno.test('Boleto: the store owner, an administrator and the visitor checkout of a recent unpaid order keep working', async () => {
-  for (const session of [STORE, ADMIN]) { world({ session }); provider = mpOk; const r = await bo(); ok(r.status === 200 && outbound.length === 1, session, r); }
-  world({ session: null, orderOver: { customer_id: null, is_guest_order: true } }); provider = mpOk; const r = await bo({}, { Authorization: 'Bearer fixture-anon-key' });
-  ok(r.status === 200 && outbound.length === 1, 'visitor', r);
+Deno.test('Boleto: the store owner and an administrator keep access; a visitor holding the capability of the order is served without any account', async () => {
+  for (const session of [STORE, ADMIN]) { world({ session, orderOver: { payment_method: 'boleto' } }); provider = mpOk; const r = await bo(); ok(r.status === 200 && r.body.success === true && outbound.length === 1, session, r); }
+  const w = await guest({ orderOver: { customer_id: null, is_guest_order: true, payment_method: 'boleto' } } as any); provider = mpOk;
+  const r = await bo({ guestPaymentToken: TOKEN }, { Authorization: 'Bearer fixture-anon-key' });
+  ok(r.status === 200 && r.body.success === true && outbound.length === 1, 'visitor', r);
+  ok(JSON.stringify(claims(w).map((c) => c[1])) === JSON.stringify([{ p_order_id: ORDER, p_user_id: null, p_token_hash: await tokenHash(TOKEN), p_gateway: 'mercadopago_boleto' }]), 'claim carries the capability hash, never the token', claims(w));
+  ok(before(w, 'rpc:authorize_checkout_payment', 'rpc:claim_order_legacy_gateway_issue') && before(w, 'rpc:claim_order_legacy_gateway_issue', 'fetch:api.mercadopago.com'), 'authorization, claim, send', w.events);
+  ok(!JSON.stringify([r.body, logs, outbound]).includes(TOKEN), 'the capability reaches neither the answer, the logs nor the provider');
 });
-Deno.test('Boleto: third parties are refused before any reservation or send', async () => {
+Deno.test('Boleto: knowing the order and store ids is not enough: wrong, malformed or expired capability reserve and send nothing', async () => {
+  const anon = { Authorization: 'Bearer fixture-anon-key' }; const G = { orderOver: { customer_id: null, is_guest_order: true, payment_method: 'boleto' } } as any;
+  for (const [name, body, headers] of [['wrong capability', { guestPaymentToken: 'b'.repeat(64) }, anon], ['malformed capability', { guestPaymentToken: 'abc' }, anon], ['empty capability', { guestPaymentToken: '' }, anon],
+    ['capability without any header', { guestPaymentToken: 'b'.repeat(64) }, {}]] as const) {
+    const w = await guest(G); provider = mpOk; const r = await bo(body as any, headers as any);
+    ok(r.status === 403 && r.body.error === 'Pedido não autorizado.' && nothingSent(w) && claims(w).length === 0, name, { r, e: w.events });
+  }
+  let w = await guest({ ...G, attempt: { tokenHash: await tokenHash(TOKEN), expired: true } }); let r = await bo({ guestPaymentToken: TOKEN }, anon);
+  ok(r.status === 403 && nothingSent(w) && claims(w).length === 0, 'expired capability', r);
+  // The former rule (recent unpaid visitor order, ids only) no longer authorizes: nothing is looked up, reserved or sent.
+  for (const headers of [anon, {}]) {
+    w = world({ session: null, orderOver: { customer_id: null, is_guest_order: true, payment_method: 'boleto' } }); provider = mpOk; r = await bo({}, headers as any);
+    ok(r.status === 200 && r.body.success === false && r.body.code === 'checkout_refresh_required' && /Atualize esta página/.test(r.body.error) && nothingSent(w) && w.rpcs.length === 0 && w.events.length === 0, 'ids only', { r, e: w.events });
+  }
+  // The same answer whatever the order: unknown order, customer order, order with an Asaas charge.
+  const answers: string[] = [];
+  for (const over of [{ order: null }, {}, { asaasCharge: true }] as any[]) { w = world({ session: null, ...over }); r = await bo({}, anon); answers.push(JSON.stringify(r)); ok(nothingSent(w) && w.events.length === 0, 'nothing consulted', w.events); }
+  ok(new Set(answers).size === 1, 'the reload answer does not depend on the order', answers);
+  for (const orderOver of [{ payment_status: 'approved' }, { status: 'cancelled' }]) {
+    w = await guest({ orderOver: { customer_id: null, is_guest_order: true, payment_method: 'boleto', ...orderOver } } as any); r = await bo({ guestPaymentToken: TOKEN }, anon);
+    ok(r.status === 403 && nothingSent(w) && claims(w).length === 0, 'paid or cancelled visitor order', r);
+  }
+});
+Deno.test('Boleto: third parties are refused before any reservation or send, with the same answer as an unknown order', async () => {
   let w = world({ session: STRANGER }); provider = mpOk; let r = await bo(); ok(r.status === 403 && nothingSent(w) && claims(w).length === 0, 'unrelated user on a customer order', r);
-  w = world({ session: null }); r = await bo({}, { Authorization: 'Bearer fixture-anon-key' }); ok(r.status === 403 && nothingSent(w) && claims(w).length === 0, 'visitor on a customer order', r);
-  w = world(); r = await bo({}, {}); ok(r.status === 401 && nothingSent(w) && claims(w).length === 0, 'no credential', r);
-  w = world(); r = await bo({ storeOwnerId: STRANGER }); ok(r.status === 403 && nothingSent(w) && claims(w).length === 0, 'order of another store', r);
-  w = world({ session: null, orderOver: { customer_id: null, is_guest_order: true, created_at: new Date(Date.now() - 3 * 3600 * 1000).toISOString() } }); r = await bo({}, { Authorization: 'Bearer fixture-anon-key' });
-  ok(r.status === 403 && nothingSent(w) && claims(w).length === 0, 'old visitor order', r);
+  const refusal = JSON.stringify(r);
+  w = world({ session: null }); r = await bo({ guestPaymentToken: TOKEN }, { Authorization: 'Bearer fixture-anon-key' }); ok(JSON.stringify(r) === refusal && nothingSent(w) && claims(w).length === 0, 'visitor capability on a customer order', r);
+  w = world(); r = await bo({ storeOwnerId: STRANGER }); ok(JSON.stringify(r) === refusal && nothingSent(w) && claims(w).length === 0, 'order of another store', r);
+  w = world({ order: null }); r = await bo(); ok(JSON.stringify(r) === refusal && nothingSent(w) && claims(w).length === 0, 'unknown order', r);
+  w = world({ session: STRANGER, asaasCharge: true }); r = await bo(); ok(JSON.stringify(r) === refusal && nothingSent(w) && claims(w).length === 0, 'order with an Asaas charge', r);
+  w = await guest({ session: STRANGER }); r = await bo({ guestPaymentToken: TOKEN }); ok(JSON.stringify(r) === refusal && nothingSent(w) && claims(w).length === 0, 'signed-in user on a visitor order', r);
+  // Even if the function check were bypassed, the database claim refuses and nothing is sent.
+  w = world({ claim: () => ({ data: { state: 'not_authorized' }, error: null }) }); r = await bo(); ok(r.status === 409 && nothingSent(w), 'database refusal', r);
 });
 Deno.test('Boleto: conflict with Asaas answers 409 and no emission request leaves; any reservation failure prevents the send', async () => {
   let w = world({ asaasCharge: true }); provider = mpOk; let r = await bo();
