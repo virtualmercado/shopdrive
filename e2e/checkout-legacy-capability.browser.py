@@ -8,14 +8,14 @@ expect.set_options(timeout=20_000)
 fixture = re.search(r'const clientFixture = `([\s\S]*?)`;', (ROOT / 'e2e/public-store-runtime.fixture.ts').read_text()).group(1)
 ids = {'STORE_A': '11111111-1111-4111-8111-111111111111', 'STORE_B': '22222222-2222-4222-8222-222222222222', 'PRODUCT_A': 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'PRODUCT_B': 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', 'ORDER_A': 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'}
 for k, v in ids.items(): fixture = fixture.replace('${' + k + '}', v)
-TOKEN = 'a' * 64
+TOKEN = 'a' * 64; EMAIL = 'visitante@example.com'; EMAIL_LABEL = 'E-mail para pagamento *'
 def sub(old, new):
     global fixture
     assert fixture.count(old) == 1, old[:60]; fixture = fixture.replace(old, new)
 sub("[{user_id:A,pix_enabled:false,credit_card_enabled:false,boleto_enabled:false}]", "[Object.assign({user_id:A},window.__pay||{})]")
 sub("if(name==='create_checkout_order'){window.__createdOrder=args;return {data:order,error:null};}",
     "if(name==='begin_checkout_attempt'){sessionStorage.setItem('fixture-begin',String(Number(sessionStorage.getItem('fixture-begin')||0)+1));return {data:{attemptId:'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',guestPaymentToken:'a'.repeat(64),expiresAt:new Date(Date.now()+86400000).toISOString()},error:null};}"
-    "if(name==='create_checkout_order_once'){sessionStorage.setItem('fixture-once',String(Number(sessionStorage.getItem('fixture-once')||0)+1));window.__createdOrder=args.p_order;order.payment_method=args.p_order.p_payment_method;return {data:order,error:null};}"
+    "if(name==='create_checkout_order_once'){sessionStorage.setItem('fixture-once',String(Number(sessionStorage.getItem('fixture-once')||0)+1));sessionStorage.setItem('fixture-order-email',args.p_order.p_customer_email);window.__createdOrder=args.p_order;order.payment_method=args.p_order.p_payment_method;return {data:order,error:null};}"
     "if(name==='create_checkout_order'){sessionStorage.setItem('fixture-plain',String(Number(sessionStorage.getItem('fixture-plain')||0)+1));window.__createdOrder=args;order.payment_method=args.p_payment_method;return {data:order,error:null};}")
 sub("functions:{invoke:async()=>{throw new Error('Fixture forbids external functions');}}", '''functions:{invoke:async(name,opts)=>{
 const L=JSON.parse(sessionStorage.getItem('fixture-log')||'{"fn":[]}');const n=L.fn.filter(f=>f.name===name).length;L.fn.push({name,body:opts.body});sessionStorage.setItem('fixture-log',JSON.stringify(L));const m=window.__mode;
@@ -45,6 +45,7 @@ SCEN = [
  ('visitor-infinitepay-retry-after-failure', MOB, False, IP, 'pix', 'infinitepay-fails-once'),
  ('visitor-boleto-failure-then-pix', DESK, False, MP, 'boleto', 'boleto-fails-once'),
  ('reload-notice-keeps-cart', MOB, False, BOLETO, 'boleto', 'refresh-notice'),
+ ('visitor-boleto-email-required-desktop', DESK, False, BOLETO, 'boleto', 'email-check'), ('visitor-boleto-email-required-mobile', MOB, False, BOLETO, 'boleto', 'email-check'),
  ('visitor-pix-preserved', DESK, False, MP, 'pix', ''), ('visitor-whatsapp-preserved', MOB, False, MP, 'whatsapp', ''), ('customer-pix-preserved', MOB, True, MP, 'pix', ''),
 ]
 only = sys.argv[1:]
@@ -65,13 +66,23 @@ async def run(browser, name, vp, signed, pay, method, mode):
         if req.is_navigation_request(): await route.fulfill(response=resp, body=(await resp.text()).replace('<head>', head)); return
         await route.fulfill(response=resp)
     await context.route('**/*', handler)
-    state = lambda: page.evaluate("()=>({fn:JSON.parse(sessionStorage.getItem('fixture-log')||'{\"fn\":[]}').fn,begin:Number(sessionStorage.getItem('fixture-begin')||0),once:Number(sessionStorage.getItem('fixture-once')||0),plain:Number(sessionStorage.getItem('fixture-plain')||0),attempt:Object.keys(sessionStorage).filter(k=>k.startsWith('shopdrive_checkout_attempt')).length,local:JSON.stringify({...localStorage}),cart:Object.entries(localStorage).filter(([k,v])=>v.includes('Produto A')).length})")
+    state = lambda: page.evaluate("()=>({fn:JSON.parse(sessionStorage.getItem('fixture-log')||'{\"fn\":[]}').fn,begin:Number(sessionStorage.getItem('fixture-begin')||0),once:Number(sessionStorage.getItem('fixture-once')||0),orderEmail:sessionStorage.getItem('fixture-order-email'),plain:Number(sessionStorage.getItem('fixture-plain')||0),attempt:Object.keys(sessionStorage).filter(k=>k.startsWith('shopdrive_checkout_attempt')).length,local:JSON.stringify({...localStorage}),cart:Object.entries(localStorage).filter(([k,v])=>v.includes('Produto A')).length})")
     finish = page.get_by_role('button', name='Finalizar compra', exact=True).filter(visible=True).first
     async def fill(m):
         if not signed:
             await page.get_by_label('Nome completo *', exact=True).fill('Cliente Fictício')
             await page.get_by_label('Telefone/WhatsApp *', exact=True).fill('00000000000')
         await page.locator('#' + m).click(); await expect(page.get_by_role('button', name='Alterar', exact=True)).to_be_visible()
+        email = page.get_by_label(EMAIL_LABEL, exact=True)
+        if signed or m != 'boleto': await expect(email).to_have_count(0); return
+        # Visitor + boleto: the existing payment e-mail field is shown and required before anything is created or sent.
+        await expect(email).to_be_visible()
+        if mode == 'email-check':
+            for bad in ('', 'visitante@', 'visitante example.com'):
+                await email.fill(bad); await expect(finish).to_be_disabled()
+            await page.screenshot(path=str(OUT / (name + '_0_email_refused.png')))
+            st = await state(); assert st['once'] == 0 and st['plain'] == 0 and st['begin'] == 0 and st['fn'] == [], st
+        await email.fill(EMAIL); await expect(finish).to_be_enabled()
     try:
         await page.goto(ORIGIN + '/loja-a/produto/' + ids['PRODUCT_A'], wait_until='domcontentloaded')
         await page.get_by_role('button', name='Adicionar ao Carrinho', exact=True).click()
@@ -97,7 +108,7 @@ async def run(browser, name, vp, signed, pay, method, mode):
         elif mode.endswith('fails-once'):
             await expect(page.get_by_text(re.compile('Erro ao gerar boleto|Não foi possível iniciar o pagamento pela InfinitePay')).first).to_be_visible()
             st = await state(); first = [f for f in st['fn'] if f['name'] == fn_name]
-            assert len(first) == 1 and first[0]['body'].get(token_field) == TOKEN and st['attempt'] == 0 and st['cart'] >= 1 and '/checkout' in page.url, st
+            assert (method != 'boleto' or first[0]['body']['customerEmail'] == EMAIL) and len(first) == 1 and first[0]['body'].get(token_field) == TOKEN and st['attempt'] == 0 and st['cart'] >= 1 and '/checkout' in page.url, st
             await page.screenshot(path=str(OUT / (name + '_2_failure.png')))
             await expect(finish).to_be_enabled()
             if name.endswith('then-pix'):
@@ -115,12 +126,14 @@ async def run(browser, name, vp, signed, pay, method, mode):
             await expect(page.get_by_text('TESTE-001').first).to_be_visible()
             await page.screenshot(path=str(OUT / (name + '_2_done.png')))
         st = await state()
-        if not name.endswith('-preserved') and not mode:
+        if not name.endswith('-preserved') and mode in ('', 'email-check'):
             if True:
                 calls = [f for f in st['fn'] if f['name'] == fn_name]; assert len(calls) == 1, st
                 b = calls[0]['body']
                 if signed: assert token_field not in b or b[token_field] is None, b; assert st['plain'] == 1 and st['once'] == 0 and st['begin'] == 0, st
                 else: assert b.get(token_field) == TOKEN and st['once'] == 1 and st['plain'] == 0 and st['begin'] == 1, st
+                if method == 'boleto': assert b['customerEmail'] == ('fixture@example.invalid' if signed else EMAIL), b
+                if method == 'boleto' and not signed: assert st['orderEmail'] == EMAIL, st
                 assert (b['orderId'] == ids['ORDER_A'] and b['storeOwnerId'] == ids['STORE_A']) if method == 'boleto' else (b['order_id'] == ids['ORDER_A'] and b['store_owner_id'] == ids['STORE_A']), b
             assert st['attempt'] == 0, st
         assert TOKEN not in st['local'] and TOKEN not in '\n'.join(logs) and TOKEN not in page.url, 'capability leaked'

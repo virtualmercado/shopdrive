@@ -140,3 +140,20 @@ Reversão (manual): tela primeiro (republicar a versão anterior), depois as dua
 - Hoje, visitante sem e-mail informado não consegue boleto: a função exige nome e e-mail e a tela só pede e-mail ao visitante no cartão. Regra existente, não alterada.
 - Pendência da Fase 6.4.4 (liberação administrativa de reservas) mantida.
 
+
+## 9. Ajuste final do e-mail (19/12/2026) — visitante pagando por boleto
+
+Nada aplicado, implantado ou publicado. Só mudaram o patch da tela e o roteiro de teste de navegador; SQL, rollback, conferências e as duas funções ficaram byte a byte iguais (a seção 8.6, primeiro item, fica resolvida por esta alteração).
+
+| Arquivo | SHA-256 |
+|---|---|
+| `docs/asaas-phase641-migration-0103-proposal.sql` (inalterado) | `e61d4a0098f61fe7c847562d048f9fda9ab9f9dd7b4414c34e98e35954c23e2d` |
+| `docs/asaas-phase641-migration-0103-rollback.sql` (inalterado) | `bc0cf037a4a98371eb2439492feddae97660964b9bb97cc24a00607d547f3fd9` |
+| `frontend/Checkout.tsx.patch` (definitivo; substitui `3ce8fcf6…3fce`) | `78d6858e2c05c4192b5b471ab173289acdffa7d375be9be34bb14dfe790ba3c6` |
+
+- A tela reutiliza o campo "E-mail para pagamento" do cartão: uma única condição (`paymentEmailRequired`) passa a valer para cartão (como hoje) e para visitante com boleto habilitado. Ela mostra o campo, mantém o botão de finalizar desabilitado enquanto o e-mail estiver vazio ou inválido e repete a recusa no início da finalização, antes de criar pedido, reservar estoque ou pedir a cobrança.
+- O e-mail informado segue no pedido (`p_customer_email`) e na chamada do boleto (`customerEmail`); nenhum cadastro ou login é exigido.
+- Cliente autenticado (e-mail do cadastro), PIX, cartão, InfinitePay e WhatsApp: mesma condição de antes; o campo não aparece fora de cartão e boleto de visitante.
+- `generate-boleto` não mudou: já recusa nome ou e-mail ausente antes da reserva e do envio. O formato do e-mail é validado na tela; a função não ganhou validação de formato.
+- Navegador, cópia isolada, provedor simulado, requisições externas bloqueadas: **17/17** (`docs/asaas-phase641-checkout-browser-test-output.txt`). Novos: e-mail vazio, incompleto e malformado recusados em 1280x1800 e 390x844 com zero pedidos e zero chamadas; com e-mail válido, um pedido e um boleto levando o e-mail digitado; campo ausente para cliente autenticado, PIX, InfinitePay e WhatsApp. Os 15 cenários anteriores foram reexecutados por usarem o mesmo patch. Banco (67) e funções (19) não foram repetidos.
+- Diferença em relação ao patch anterior: `docs/asaas-phase641-email-differences.diff`.
