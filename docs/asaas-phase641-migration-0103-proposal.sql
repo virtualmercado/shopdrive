@@ -10,6 +10,7 @@
 --   4. claim_order_legacy_gateway_issue (nova, somente backend): reivindicacao por pedido para os caminhos que hoje
 --      enviam sem reserva previa (boleto Mercado Pago e link InfinitePay), a ser chamada antes do envio externo.
 --      Para ambos exige, dentro da propria funcao, a autorizacao do checkout sobre o pedido e sua loja.
+--      Sua primeira instrucao e a assertiva de executor ja usada pelas funcoes financeiras (somente backend).
 --   5. expire_abandoned_checkout_attempts (rotina horaria existente): deixa de encerrar um pedido cujo registro foi
 --      entregue ao boleto ou ao InfinitePay; para as tentativas nunca enviadas de PIX e cartao nada muda.
 -- Ordem unica de bloqueios: [escopo da subconta, so no Asaas] -> bloqueio por pedido -> linha do pedido ->
@@ -49,6 +50,12 @@ BEGIN
      OR has_function_privilege('anon', 'public.authorize_checkout_payment(uuid,uuid,text,text)', 'EXECUTE')
      OR has_function_privilege('authenticated', 'public.authorize_checkout_payment(uuid,uuid,text,text)', 'EXECUTE') THEN
     RAISE EXCEPTION 'ASAAS_0103_CHECKOUT_AUTHORIZATION_NOT_AS_EXPECTED' USING ERRCODE = '55000';
+  END IF;
+  -- A assertiva de executor reutilizada pela funcao nova tem de existir, com o corpo homologado.
+  IF NOT EXISTS (SELECT 1 FROM pg_proc p WHERE p.oid = to_regprocedure('public._assert_asaas_financial_executor()')
+                   AND md5(p.prosrc) = 'a2247a174d50bbc1588bf4f79d6f582a' AND NOT p.prosecdef AND p.proowner = v_owner
+                   AND NOT has_function_privilege('anon', p.oid, 'EXECUTE') AND NOT has_function_privilege('authenticated', p.oid, 'EXECUTE')) THEN
+    RAISE EXCEPTION 'ASAAS_0103_EXECUTOR_ASSERTION_NOT_AS_EXPECTED' USING ERRCODE = '55000';
   END IF;
   IF to_regprocedure('extensions.gen_random_bytes(integer)') IS NULL THEN
     RAISE EXCEPTION 'ASAAS_0103_RANDOM_SOURCE_MISSING' USING ERRCODE = '55000';
@@ -310,6 +317,10 @@ CREATE FUNCTION public.claim_order_legacy_gateway_issue(p_order_id uuid, p_user_
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
 DECLARE o public.orders%ROWTYPE; a public.checkout_payment_attempts%ROWTYPE;
 BEGIN
+  -- Primeira instrucao: somente o backend executa. O REVOKE abaixo nao basta, porque os privilegios padrao do esquema
+  -- concedem EXECUTE em funcoes novas tambem a papeis de manutencao da plataforma; a assertiva recusa qualquer origem
+  -- que nao seja o backend, antes de ler ou gravar qualquer coisa.
+  PERFORM public._assert_asaas_financial_executor();
   IF p_order_id IS NULL OR p_gateway IS NULL OR p_gateway NOT IN ('mercadopago_boleto', 'infinitepay') THEN
     RETURN jsonb_build_object('state', 'invalid_input');
   END IF;
@@ -403,7 +414,7 @@ BEGIN
   END IF;
   IF NOT EXISTS (SELECT 1 FROM pg_proc p WHERE p.oid = to_regprocedure('public.claim_order_legacy_gateway_issue(uuid,uuid,text,text)')
                    AND p.prosecdef AND p.proconfig::text = '{"search_path=pg_catalog, public, pg_temp"}' AND p.proowner = v_owner
-                   AND p.provolatile = 'v' AND pg_get_function_result(p.oid) = 'jsonb'
+                   AND p.provolatile = 'v' AND pg_get_function_result(p.oid) = 'jsonb' AND md5(p.prosrc) = 'e3384d25028f507c81d4f9d26aa42a20'
                    AND NOT has_function_privilege('anon', p.oid, 'EXECUTE') AND NOT has_function_privilege('authenticated', p.oid, 'EXECUTE')
                    AND has_function_privilege('service_role', p.oid, 'EXECUTE')
                    AND NOT EXISTS (SELECT 1 FROM aclexplode(p.proacl) a WHERE a.grantee = 0)) THEN

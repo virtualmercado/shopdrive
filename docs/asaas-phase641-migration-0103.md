@@ -1,6 +1,6 @@
 # Asaas — Fase 6.4.1 — Migration 0103 (exclusividade transacional entre gateways)
 
-Situação em 19/12/2026 (ajuste final, seção 8 prevalece sobre as seções 3, 5 e 6 onde divergirem): **preparada e testada; nada aplicado, implantado ou publicado; nenhuma chamada ao Asaas.**
+Situação em 20/12/2026 (a seção 10 prevalece para o SQL e o rollback; a seção 8 para as seções 3, 5 e 6): **preparada e testada; nada aplicado, implantado ou publicado; nenhuma chamada ao Asaas.**
 
 ## 1. Caminhos efetivos de emissão (lidos no código e no banco)
 
@@ -157,3 +157,35 @@ Nada aplicado, implantado ou publicado. Só mudaram o patch da tela e o roteiro 
 - `generate-boleto` não mudou: já recusa nome ou e-mail ausente antes da reserva e do envio. O formato do e-mail é validado na tela; a função não ganhou validação de formato.
 - Navegador, cópia isolada, provedor simulado, requisições externas bloqueadas: **17/17** (`docs/asaas-phase641-checkout-browser-test-output.txt`). Novos: e-mail vazio, incompleto e malformado recusados em 1280x1800 e 390x844 com zero pedidos e zero chamadas; com e-mail válido, um pedido e um boleto levando o e-mail digitado; campo ausente para cliente autenticado, PIX, InfinitePay e WhatsApp. Os 15 cenários anteriores foram reexecutados por usarem o mesmo patch. Banco (67) e funções (19) não foram repetidos.
 - Diferença em relação ao patch anterior: `docs/asaas-phase641-email-differences.diff`.
+
+## 10. Ajuste após a conferência externa: executor da função nova e recusa da reversão (20/12/2026)
+
+Nada aplicado, implantado ou publicado. Mudaram somente o SQL da 0103 e o rollback; o patch de `Checkout.tsx`, as duas funções preparadas, o helper e as conferências pré e pós ficaram byte a byte iguais. **Os hashes abaixo substituem `e61d4a00…3e2d` (SQL) e `bc0cf037…3fd9` (rollback), que deixam de valer.**
+
+| Arquivo | SHA-256 |
+|---|---|
+| `docs/asaas-phase641-migration-0103-proposal.sql` (423 linhas, 31.670 bytes) | `41d59d9c5c5d818d8f87de89371412018bdb84f26bec9319193c081fff0b0ca7` |
+| `docs/asaas-phase641-migration-0103-rollback.sql` (319 linhas, 22.900 bytes) | `607b2c88657bf419c56e26e7c14c9e9ce13e3ab362712220f175acd9563d2c70` |
+| `frontend/Checkout.tsx.patch` (inalterado) | `78d6858e2c05c4192b5b471ab173289acdffa7d375be9be34bb14dfe790ba3c6` |
+| `generate-boleto/index.ts` (inalterado) | `a0717daf6641ab4db983903dc6181dd687bfbde17e06cf578cafc5946621e420` |
+| `create-infinitepay-checkout/index.ts` (inalterado) | `95f9030cb90fd9ffdf7bd2743b004999b6ec693912b4a500ce874abdb3b855e5` |
+| `_shared/orderGatewayExclusivity.ts` (inalterado) | `174b78e2180828109a035be9380dc58a9d42cadc84b0a058559839934322a62c` |
+| `docs/asaas-phase641-0103-pre-conference.sql` (inalterado) | `ac3cb790f2c7d7a02ad42ef8fd75c9acbfe0b918a7e2d073c3738648534970d6` |
+| `docs/asaas-phase641-0103-post-conference.sql` (inalterado) | `d06f4a463f6dea173de5a3ef0b525689ba487d6bf8371664c4e1799b779bc605` |
+
+### 10.1 Executor de `claim_order_legacy_gateway_issue`
+
+- Constatado no banco real (somente leitura): os privilégios padrão do esquema concedem EXECUTE, em toda função nova criada pelo dono, também a um papel interno de manutenção da plataforma. O `REVOKE ... FROM PUBLIC, anon, authenticated` da 0103 não o alcança (e a regra do projeto proíbe nomear ou alterar esses papéis em migrations). Sem a assertiva, esse papel poderia executar a função diretamente.
+- Correção: `PERFORM public._assert_asaas_financial_executor();` é a primeira instrução da função (a mesma assertiva de `reserve_asaas_charge` e `claim_asaas_charge_send`). Ela só aceita a origem backend (`service_role` pela conexão da API), o dono ou superusuário; o caminho legítimo das duas funções não muda.
+- A migration passou a conferir antes que a assertiva existe com o corpo homologado (`ASAAS_0103_EXECUTOR_ASSERTION_NOT_AS_EXPECTED`) e, na conferência final, o md5 do corpo da função nova (uma variante sem a assertiva é recusada: `ASAAS_0103_GATE_FUNCTION_NOT_SAFE`).
+- Observação fora do escopo, não alterada: `claim_checkout_payment` e `expire_abandoned_checkout_attempts` (existentes desde 0070–0073) têm a mesma concessão padrão e não usam a assertiva.
+
+### 10.2 Reversão recusada enquanto houver proteção a perder
+
+- O rollback passa a recusar (`ASAAS_0103_ROLLBACK_WOULD_EXPIRE_LEGACY_GATEWAY_ORDERS`), sem alterar nada, enquanto existir registro em situação inicial, com gateway marcado, com conteúdo de compra e sem referência externa, cujo pedido ainda esteja aberto e sem pagamento: exatamente os registros que a rotina anterior cancelaria. O prazo de 24 h não entra na condição (a proteção seria perdida depois).
+- A tabela de tentativas é bloqueada no início (espera reivindicações em andamento e impede novas até o fim da transação) e a conferência é repetida no final. Aplicar em transação única, depois de reverter as duas funções, como já previsto.
+- Para reverter com pedidos assim, é preciso aguardar o pagamento ou o encerramento deles; não há liberação automática.
+
+### 10.3 Verificações (somente estes dois pontos)
+
+Banco descartável local, mesma réplica: **13/13** — `scripts/test-asaas-0103-executor-rollback-db.py`, saída em `docs/asaas-phase641-0103-executor-rollback-test-output.txt`. X01–X07: assertiva como primeira instrução; variante sem ela recusada; papéis internos e login puro recusados sem leitura ou gravação; visitantes e usuários sem permissão; backend preservado. R01–R06: reversão recusada antes e depois das 24 h e com reivindicação em andamento; reversão concluída quando os pedidos estão pagos ou encerrados, sem cancelamento posterior pela rotina antiga. As suítes anteriores (67, 19, 17) não foram repetidas. Diferenças: `docs/asaas-phase641-executor-rollback-differences.diff`.

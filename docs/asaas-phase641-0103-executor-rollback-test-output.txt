@@ -1,0 +1,15 @@
+ok   X01 the executor assertion is the first statement of the new function
+ok   X02 a variant of the migration without the assertion in the new function is refused by its own final check, full rollback
+ok   X03 the migration applies on the replica (preconditions incl. the homologated assertion body, final checks)
+ok   X04 as on the hosted database, the schema default privileges leave EXECUTE on the new function with a platform maintenance role (the revoke alone is not enough); visitors and signed-in users have none
+ok   X05 direct execution by the platform maintenance roles or by the bare login role is refused before anything is read or written
+ok   X06 visitors and signed-in users still cannot execute it
+ok   X07 the backend path is preserved: authorized claim, invalid input, unknown order and unauthorized caller answer as before
+ok   R01 with 0103 the hourly job leaves the open boleto and InfinitePay orders alone after 24 hours
+ok   R02 reversal refused while such orders exist (already past 24 hours); nothing changed
+ok   R03 reversal also refused when the 24 hours have not passed yet (the protection would be lost later)
+ok   R04 a claim still in progress when the reversal starts: the reversal waits for it, then is refused
+ok   R05 once those orders are paid or closed the reversal proceeds: homologated functions back, new function removed
+ok   R06 after the reversal the previous hourly job cancels none of the remaining boleto/InfinitePay orders (paid, closed, or without purchase intent)
+
+13/13 checks passed

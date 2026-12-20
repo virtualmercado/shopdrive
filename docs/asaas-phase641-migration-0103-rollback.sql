@@ -2,6 +2,8 @@
 -- ASAAS FASE 6.4.1 - MIGRATION 0103 - REVERSAO MANUAL. Nunca automatica. Somente com autorizacao expressa.
 -- Devolve as quatro funcoes ao texto aplicado (0072, 0098, 0101, 0073) e remove a funcao nova. Nao toca em dados:
 -- os registros de tentativa criados pela reivindicacao permanecem (continuam bloqueando o Asaas pela regra anterior).
+-- Recusada enquanto existir pedido aberto de boleto ou InfinitePay cujo registro a rotina de expiracao anterior
+-- cancelaria (ASAAS_0103_ROLLBACK_WOULD_EXPIRE_LEGACY_GATEWAY_ORDERS): aguardar pagamento ou encerramento desses pedidos.
 -- ANTES: reverter generate-boleto e create-infinitepay-checkout, que passam a recusar a emissao sem a funcao.
 -- Depois da reversao a exclusividade volta a ser unilateral: manter a emissao Asaas fechada.
 -- ============================================================================
@@ -24,6 +26,17 @@ BEGIN
   END IF;
   IF EXISTS (SELECT 1 FROM public.store_charges WHERE reservation_state IN ('reserved', 'sending')) THEN
     RAISE EXCEPTION 'ASAAS_0103_ROLLBACK_WITH_OPEN_RESERVATION' USING ERRCODE = '55000';
+  END IF;
+  -- A rotina de expiracao anterior, restaurada abaixo, cancelaria o pedido ainda aberto cujo registro foi entregue ao
+  -- boleto ou ao InfinitePay (situacao inicial, com gateway marcado). Enquanto existir um registro assim a reversao e
+  -- recusada, sem alterar nada. O bloqueio da tabela espera as reivindicacoes em andamento e impede novas ate o fim
+  -- desta transacao (aplicar em transacao unica); a conferencia e repetida no final.
+  LOCK TABLE public.checkout_payment_attempts IN EXCLUSIVE MODE;
+  IF EXISTS (SELECT 1 FROM public.checkout_payment_attempts t JOIN public.orders o ON o.id = t.order_id
+             WHERE t.state = 'ready' AND t.gateway IS NOT NULL AND t.intent IS NOT NULL AND t.external_payment_id IS NULL
+               AND o.card_payment_id IS NULL AND o.pix_payment_id IS NULL
+               AND o.status IN ('pending','pendente') AND o.payment_status IN ('pending','aguardando_combinar')) THEN
+    RAISE EXCEPTION 'ASAAS_0103_ROLLBACK_WOULD_EXPIRE_LEGACY_GATEWAY_ORDERS' USING ERRCODE = '55000';
   END IF;
 END $$;
 
@@ -296,5 +309,11 @@ BEGIN
   END IF;
   IF to_regprocedure('public.claim_order_legacy_gateway_issue(uuid,uuid,text,text)') IS NOT NULL THEN
     RAISE EXCEPTION 'ASAAS_0103_ROLLBACK_NOT_AS_EXPECTED' USING ERRCODE = '55000';
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.checkout_payment_attempts t JOIN public.orders o ON o.id = t.order_id
+             WHERE t.state = 'ready' AND t.gateway IS NOT NULL AND t.intent IS NOT NULL AND t.external_payment_id IS NULL
+               AND o.card_payment_id IS NULL AND o.pix_payment_id IS NULL
+               AND o.status IN ('pending','pendente') AND o.payment_status IN ('pending','aguardando_combinar')) THEN
+    RAISE EXCEPTION 'ASAAS_0103_ROLLBACK_WOULD_EXPIRE_LEGACY_GATEWAY_ORDERS' USING ERRCODE = '55000';
   END IF;
 END $$;
