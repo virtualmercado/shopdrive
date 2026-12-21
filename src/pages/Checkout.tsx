@@ -701,7 +701,7 @@ const CheckoutContent = () => {
       toast.error("Preencha todos os campos obrigatórios");
       return;
     }
-    if (formData.payment_method === 'cartao_credito' && !z.string().email().safeParse(customerEmail).success) {
+    if (paymentEmailRequired && !z.string().email().safeParse(customerEmail).success) {
       toast.error('Informe um e-mail válido para o pagamento.');
       return;
     }
@@ -801,7 +801,15 @@ const CheckoutContent = () => {
         p_items: orderItemsPayload as any,
       });
       let activeAttempt: CheckoutAttempt | null = null;
-      const securePaymentFlow = (formData.payment_method === 'cartao_credito' && creditCardGateway === 'mercadopago') || (formData.payment_method === 'pix' && (pixGateway === 'mercadopago' || pixGateway === 'pagbank'));
+      // Visitor paying by boleto or through InfinitePay: the order is created with the same order-bound capability used by
+      // PIX and card, so the charge can only be requested by the checkout that created the order.
+      const guestLegacyFlow = isGuestOrder && ((formData.payment_method === 'boleto' && !!paymentSettings?.boleto_enabled) || (formData.payment_method === 'pix' && pixGateway === 'infinitepay') || (formData.payment_method === 'cartao_credito' && creditCardGateway === 'infinitepay' && !cardTokenData));
+      // The capability is only needed to request the charge: afterwards this checkout session keeps behaving as before.
+      const takeLegacyCapability = () => {
+        const held = guestLegacyFlow && attemptKey ? loadCheckoutAttempt(attemptKey) : null;
+        return { token: held?.guestPaymentToken, release: () => { if (held && !held.state) finishAttempt(); } };
+      };
+      const securePaymentFlow = guestLegacyFlow || (formData.payment_method === 'cartao_credito' && creditCardGateway === 'mercadopago') || (formData.payment_method === 'pix' && (pixGateway === 'mercadopago' || pixGateway === 'pagbank'));
       const createCheckoutOrder = async (status: string, paymentStatus = getPaymentStatus(formData.payment_method)) => {
         const payload = buildCheckoutOrderPayload(status, paymentStatus);
         // Resume the same capability after errors/refresh; never persist a card token.
@@ -1053,6 +1061,7 @@ const CheckoutContent = () => {
           toast.info("Você será direcionado para o checkout seguro da InfinitePay para concluir o pagamento.");
 
           const redirectUrl = `${window.location.origin}${storePath(`/pedido-confirmado/${order.id}`)}`;
+          const capability = takeLegacyCapability();
 
           const ipResp = await supabase.functions.invoke("create-infinitepay-checkout", {
             body: {
@@ -1070,8 +1079,10 @@ const CheckoutContent = () => {
                 phone_number: formData.customer_phone,
               },
               redirect_url: redirectUrl,
+              guest_payment_token: capability.token,
             },
           });
+          capability.release();
 
           if (ipResp.error || !ipResp.data?.checkout_url) {
             console.error("InfinitePay error:", ipResp.error, ipResp.data);
@@ -1114,6 +1125,7 @@ const CheckoutContent = () => {
       if (formData.payment_method === "boleto" && paymentSettings?.boleto_enabled) {
         try {
           console.log("Generating boleto for order:", order.id);
+          const capability = takeLegacyCapability();
           
           const boletoResponse = await supabase.functions.invoke("generate-boleto", {
             body: {
@@ -1133,8 +1145,10 @@ const CheckoutContent = () => {
                 state: formData.state,
               },
               description: `Pedido ${order.order_number || order.id.substring(0, 8)}`,
+              guestPaymentToken: capability.token,
             },
           });
+          capability.release();
 
           if (boletoResponse.error) {
             console.error("Boleto generation error:", boletoResponse.error);
@@ -1250,6 +1264,9 @@ const CheckoutContent = () => {
   const pendingMessage = getCheckoutPendingMessage(pendingRequirements);
   const pendingFieldKeys = pendingRequirements.map((p) => p.key);
   const isFormValid = pendingRequirements.length === 0;
+  // Card always needs an e-mail; a visitor paying by boleto has no registered one, so the same field is required
+  // before the order is created and the charge is requested. Signed-in customers keep using their registered e-mail.
+  const paymentEmailRequired = formData.payment_method === 'cartao_credito' || (!user && formData.payment_method === 'boleto' && !!paymentSettings?.boleto_enabled);
 
 
   // PIX Payment Modal
@@ -1340,7 +1357,7 @@ const CheckoutContent = () => {
             customerProfile={customerProfile}
             guestEmail={customerEmail}
             onGuestEmailChange={setCustomerEmail}
-            guestPaymentDetailsRequired={formData.payment_method === 'cartao_credito'}
+            guestPaymentDetailsRequired={paymentEmailRequired}
             customerAddresses={customerAddresses}
             selectedAddressId={selectedAddressId}
             onSelectAddress={setSelectedAddressId}
@@ -1392,7 +1409,7 @@ const CheckoutContent = () => {
             primaryColor={primaryColor}
             loading={loading}
             onFinalize={handleFinalize}
-            isFormValid={isFormValid && !paymentUnresolved && !paymentTerminal && (formData.payment_method !== 'cartao_credito' || z.string().email().safeParse(customerEmail).success)}
+            isFormValid={isFormValid && !paymentUnresolved && !paymentTerminal && (!paymentEmailRequired || z.string().email().safeParse(customerEmail).success)}
             paymentUnresolved={paymentUnresolved}
             paymentTerminal={paymentTerminal}
             onCheckPayment={checkCardResult}

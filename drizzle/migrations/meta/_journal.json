@@ -722,6 +722,13 @@
       "when": 1797567384933,
       "tag": "0102_asaas_phase63_payment_id_format",
       "breakpoints": true
+    },
+    {
+      "idx": 103,
+      "version": "7",
+      "when": 1797823011107,
+      "tag": "0103_asaas_phase641_gateway_exclusivity",
+      "breakpoints": true
     }
   ]
 }

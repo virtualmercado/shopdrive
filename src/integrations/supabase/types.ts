@@ -10782,6 +10782,15 @@ export type Database = {
         Args: { p_event_key: string; p_resource_id: string; p_topic: string }
         Returns: Json
       }
+      claim_order_legacy_gateway_issue: {
+        Args: {
+          p_gateway: string
+          p_order_id: string
+          p_token_hash: string
+          p_user_id: string
+        }
+        Returns: Json
+      }
       clone_product_variants: {
         Args: { p_source_product_id: string; p_target_product_id: string }
         Returns: number

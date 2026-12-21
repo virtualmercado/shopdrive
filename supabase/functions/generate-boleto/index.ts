@@ -1,6 +1,8 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { resolveOrderChargeAmount } from "../_shared/authorization.ts";
+import { authorizePayment, paymentIdentity } from "../_shared/checkoutPayment.ts";
+import { CHECKOUT_REFRESH_CODE, CHECKOUT_REFRESH_MESSAGE, GATEWAY_CONFLICT_MESSAGE, legacyGatewayIssueAllowed, ORDER_NOT_AUTHORIZED_MESSAGE, type LegacyIdentity } from "../_shared/orderGatewayExclusivity.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -24,6 +26,8 @@ interface BoletoRequest {
   };
   customerPhone?: string;
   description?: string;
+  // Visitor checkout only: the capability returned when this checkout created the order. Never logged or forwarded.
+  guestPaymentToken?: string;
 }
 
 // Helper function to calculate next business day
@@ -53,34 +57,6 @@ serve(async (req) => {
     const supabaseAnonKey = Deno.env.get("SUPABASE_ANON_KEY")!;
     const supabaseServiceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 
-    // Authentication check
-    const authHeader = req.headers.get("Authorization");
-    if (!authHeader?.startsWith("Bearer ")) {
-      console.log("Missing or invalid authorization header");
-      return new Response(
-        JSON.stringify({ error: "Não autorizado" }),
-        { status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-      );
-    }
-
-    // Verify the JWT token
-    const supabaseAuth = createClient(supabaseUrl, supabaseAnonKey, {
-      global: { headers: { Authorization: authHeader } }
-    });
-    
-    const token = authHeader.replace("Bearer ", "");
-    const { data: claimsData, error: claimsError } = await supabaseAuth.auth.getClaims(token);
-    
-    if (claimsError || !claimsData?.claims) {
-      console.log("Invalid token:", claimsError?.message);
-      return new Response(
-        JSON.stringify({ error: "Token inválido" }),
-        { status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-      );
-    }
-
-    console.log("Authenticated user:", claimsData.claims.sub);
-
     // Use service role for database operations
     const supabase = createClient(supabaseUrl, supabaseServiceKey);
 
@@ -93,7 +69,8 @@ serve(async (req) => {
       customerCpf,
       customerPhone,
       customerAddress,
-      description 
+      description,
+      guestPaymentToken,
     } = await req.json() as BoletoRequest;
 
     console.log("Boleto request received:", { orderId });
@@ -106,44 +83,48 @@ serve(async (req) => {
       );
     }
 
-    // IDOR protection: ensure the order belongs to the claimed store owner.
-    // The charge amount is ALWAYS derived from the persisted order total;
-    // any client-supplied amount is ignored.
+    // Caller authorization, same rule as the PIX and card checkout: the order's signed-in customer, the store owner,
+    // an administrator, or the visitor capability bound to this order and store. Knowing the order and store ids
+    // authorizes nothing. Unknown and unauthorized orders get the same answer, before anything is revealed, reserved or sent.
+    const notAuthorized = () => new Response(
+      JSON.stringify({ error: ORDER_NOT_AUTHORIZED_MESSAGE }),
+      { status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+    );
+    let identity: LegacyIdentity;
+    try {
+      identity = await paymentIdentity(
+        req,
+        createClient(supabaseUrl, supabaseAnonKey),
+        typeof guestPaymentToken === "string" ? guestPaymentToken : undefined,
+      );
+    } catch {
+      // A visitor request that carries no capability at all comes from a checkout page opened before this version.
+      // Nothing is looked up, reserved or sent: the page is only told, whatever the order, to reload (the cart is kept).
+      if (guestPaymentToken === undefined) {
+        return new Response(
+          JSON.stringify({ success: false, code: CHECKOUT_REFRESH_CODE, error: CHECKOUT_REFRESH_MESSAGE }),
+          { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+        );
+      }
+      return notAuthorized();
+    }
+
+    // The charge amount is ALWAYS derived from the persisted order total; any client-supplied amount is ignored.
     let validAmount: number;
     {
       const { data: orderRow, error: orderErr } = await supabase
         .from("orders")
-        .select("store_owner_id, total_amount, customer_id, payment_status, status, created_at")
+        .select("store_owner_id, total_amount, payment_method, payment_status, status")
         .eq("id", orderId)
         .maybeSingle();
-      if (orderErr || !orderRow || orderRow.store_owner_id !== storeOwnerId) {
-        return new Response(
-          JSON.stringify({ error: "Pedido não pertence à loja informada" }),
-          { status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-        );
+      if (orderErr || !orderRow || orderRow.store_owner_id !== storeOwnerId) return notAuthorized();
+      try {
+        await authorizePayment(supabase, orderId, orderRow.payment_method, identity);
+      } catch {
+        return notAuthorized();
       }
-      // Caller binding: only the store owner, a Master/admin, the order's own
-      // customer, or (for guest orders) the checkout that just created a still
-      // unpaid order may request a charge with this store's credentials.
-      const callerId = (claimsData.claims.sub as string | undefined) ?? null;
-      let callerAllowed = false;
-      if (callerId && (callerId === orderRow.store_owner_id || callerId === orderRow.customer_id)) {
-        callerAllowed = true;
-      } else if (callerId) {
-        const { data: isAdmin } = await supabase.rpc("has_role", { _user_id: callerId, _role: "admin" });
-        callerAllowed = isAdmin === true;
-      }
-      if (!callerAllowed && !orderRow.customer_id) {
-        const ageMs = Date.now() - new Date(orderRow.created_at as string).getTime();
-        callerAllowed = orderRow.payment_status !== "approved" && orderRow.status !== "cancelled" &&
-          Number.isFinite(ageMs) && ageMs >= 0 && ageMs < 2 * 60 * 60 * 1000;
-      }
-      if (!callerAllowed) {
-        return new Response(
-          JSON.stringify({ error: "Sem permissão para este pedido" }),
-          { status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-        );
-      }
+      // Visitor orders, as before: never for an order already paid or cancelled.
+      if (!identity.p_user_id && (orderRow.payment_status === "approved" || orderRow.status === "cancelled")) return notAuthorized();
       try {
         validAmount = resolveOrderChargeAmount(orderRow.total_amount);
       } catch {
@@ -191,6 +172,16 @@ serve(async (req) => {
       return new Response(
         JSON.stringify({ error: "Boleto não está habilitado nas configurações de pagamento" }),
         { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
+    }
+
+    // Asaas x existing gateways (migration 0103): the order is claimed for this gateway, under the shared per-order
+    // lock and with the caller authorization verified again by the database, before anything is sent.
+    // An order that has an Asaas charge, or any failure here, sends nothing.
+    if (!(await legacyGatewayIssueAllowed(supabase, orderId, "mercadopago_boleto", identity))) {
+      return new Response(
+        JSON.stringify({ error: GATEWAY_CONFLICT_MESSAGE }),
+        { status: 409, headers: { ...corsHeaders, "Content-Type": "application/json" } },
       );
     }
 

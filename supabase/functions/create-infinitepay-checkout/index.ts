@@ -1,7 +1,9 @@
 // InfinitePay Checkout - public link generator
 // Docs: https://www.infinitepay.io/checkout-documentacao
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
+import { createClient } from "npm:@supabase/supabase-js@2";
 import { buildCheckoutItemsFromOrder } from "../_shared/authorization.ts";
+import { authorizePayment, paymentIdentity } from "../_shared/checkoutPayment.ts";
+import { GATEWAY_CONFLICT_MESSAGE, legacyGatewayIssueAllowed, ORDER_NOT_AUTHORIZED_MESSAGE, type LegacyIdentity } from "../_shared/orderGatewayExclusivity.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -28,6 +30,8 @@ interface RequestBody {
     phone_number?: string;
   };
   redirect_url?: string;
+  // Visitor checkout only: the capability returned when this checkout created the order. Never logged or forwarded.
+  guest_payment_token?: string;
 }
 
 function sanitizeHandle(handle: string): string {
@@ -42,8 +46,7 @@ Deno.serve(async (req) => {
   try {
     const body = (await req.json()) as RequestBody;
 
-    // Only the order id is accepted from the caller (guest-checkout compatible;
-    // order ids are unguessable UUIDs). Store, items, quantities and prices are
+    // The order id alone authorizes nothing. Store, items, quantities and prices are
     // ALWAYS loaded from the database — client-supplied values are ignored.
     if (!body?.order_id) {
       return new Response(
@@ -57,17 +60,35 @@ Deno.serve(async (req) => {
       Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
     );
 
+    // Caller authorization, same rule as the PIX and card checkout: the order's signed-in customer, the store owner,
+    // an administrator, or the visitor capability bound to this order and store. Unknown and unauthorized orders
+    // get the same answer, before anything about the order is revealed, reserved or sent.
+    const notAuthorized = () => new Response(
+      JSON.stringify({ error: ORDER_NOT_AUTHORIZED_MESSAGE }),
+      { status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+    );
+    let identity: LegacyIdentity;
+    try {
+      identity = await paymentIdentity(
+        req,
+        createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_ANON_KEY")!),
+        typeof body.guest_payment_token === "string" ? body.guest_payment_token : undefined,
+      );
+    } catch {
+      return notAuthorized();
+    }
+
     const { data: order, error: orderError } = await supabase
       .from("orders")
-      .select("id, store_owner_id, status, order_number, customer_name, customer_email, customer_phone")
+      .select("id, store_owner_id, status, payment_method, order_number, customer_name, customer_email, customer_phone")
       .eq("id", body.order_id)
       .maybeSingle();
 
-    if (orderError || !order) {
-      return new Response(
-        JSON.stringify({ error: "Pedido não encontrado" }),
-        { status: 404, headers: { ...corsHeaders, "Content-Type": "application/json" } },
-      );
+    if (orderError || !order) return notAuthorized();
+    try {
+      await authorizePayment(supabase, order.id, order.payment_method, identity);
+    } catch {
+      return notAuthorized();
     }
 
     if (order.status === "paid" || order.status === "confirmed") {
@@ -143,6 +164,16 @@ Deno.serve(async (req) => {
         phone_number: order.customer_phone ?? undefined,
       },
     };
+
+    // Asaas x existing gateways (migration 0103): the order is claimed for this gateway, under the shared per-order
+    // lock and with the caller authorization verified again by the database, before anything is sent.
+    // An order that has an Asaas charge, or any failure here, sends nothing.
+    if (!(await legacyGatewayIssueAllowed(supabase, order.id, "infinitepay", identity))) {
+      return new Response(
+        JSON.stringify({ error: GATEWAY_CONFLICT_MESSAGE }),
+        { status: 409, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+      );
+    }
 
     const resp = await fetch("https://api.checkout.infinitepay.io/links", {
       method: "POST",
