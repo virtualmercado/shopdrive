@@ -189,3 +189,29 @@ Nada aplicado, implantado ou publicado. Mudaram somente o SQL da 0103 e o rollba
 ### 10.3 Verificações (somente estes dois pontos)
 
 Banco descartável local, mesma réplica: **13/13** — `scripts/test-asaas-0103-executor-rollback-db.py`, saída em `docs/asaas-phase641-0103-executor-rollback-test-output.txt`. X01–X07: assertiva como primeira instrução; variante sem ela recusada; papéis internos e login puro recusados sem leitura ou gravação; visitantes e usuários sem permissão; backend preservado. R01–R06: reversão recusada antes e depois das 24 h e com reivindicação em andamento; reversão concluída quando os pedidos estão pagos ou encerrados, sem cancelamento posterior pela rotina antiga. As suítes anteriores (67, 19, 17) não foram repetidas. Diferenças: `docs/asaas-phase641-executor-rollback-differences.diff`.
+
+## 11. Aplicação, implantação e publicação (21/12/2026, 03:10–03:30 UTC)
+
+Autorização expressa do usuário pelos SHA `41d59d9c…0ca7` (SQL) e `607b2c88…2c70` (rollback de referência), proposta do commit `8d01922b`. Situação: **aplicada, implantada e publicada.** Nenhuma chamada ao Asaas, nenhum pedido ou cobrança criado, nenhum rollback executado.
+
+| Etapa | Resultado |
+|---|---|
+| Hashes dos seis arquivos preparados | iguais aos aprovados (seção 10) |
+| Conferência prévia no banco real | 9/9 |
+| Versão publicada antes | commit `b6201046` (01/12/2026) |
+| Diferenças de tela que entrariam na publicação além do checkout | somente arquivos gerados pela plataforma (`types.ts`, `previewAuthStorage.ts`, versão de um plugin de pré-visualização); nenhuma alteração operacional não aprovada |
+| Migration 0103 | aplicada pelo mecanismo oficial em transação única: `drizzle/migrations/0103_asaas_phase641_gateway_exclusivity.sql`, byte a byte igual à proposta (`41d59d9c…0ca7`) |
+| Conferência posterior | 8/8 |
+| Funções | `generate-boleto` (`a0717daf…e420`) e `create-infinitepay-checkout` (`95f9030c…55e5`) implantadas com `_shared/orderGatewayExclusivity.ts` (`174b78e2…a62c`) |
+| Tela | patch `78d6858e…a3c6` aplicado em `src/pages/Checkout.tsx`; build OK |
+| Publicação | commit `d4e9bf90`, 03:22 UTC, `https://shopdrive.com.br` |
+
+Verificações posteriores (sem pedidos, cobranças ou chamadas a provedores):
+
+- Funções implantadas, com pedido inexistente: boleto de visitante sem capacidade → aviso de atualização da página (página antiga); boleto e InfinitePay com capacidade desconhecida ou ausente → "Pedido não autorizado." (403). Nenhuma leitura de credencial, reserva ou envio.
+- Navegador, código definitivo, cópia isolada com provedores simulados: 17/17 (boleto e InfinitePay, cliente e visitante, desktop e mobile, nova tentativa após falha, aviso de atualização com carrinho mantido, e-mail obrigatório no boleto de visitante, PIX e WhatsApp preservados).
+- Site publicado, desktop (1280x1800) e mobile (390x844): página inicial, login, painel lojista sem sessão (redireciona ao login), loja pública com preços e rota de checkout sem erros de página; o código publicado contém a alteração do checkout.
+- Banco depois de tudo: cobrança liquidada e pedido sintético intactos, nenhum pedido ou boleto novo, nenhum registro reservado para gateway legado.
+- `CHARGE_EXTERNAL_EXECUTION_ENABLED = false` e demais travas Asaas inalteradas; funções do webhook não tocadas.
+
+Não verificado: painel lojista com sessão real e pagamento real no site publicado (sem credenciais de teste e sem autorização para criar pedidos). Fase 6.4.2 não iniciada.

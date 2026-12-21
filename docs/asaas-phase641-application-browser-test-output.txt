@@ -1,0 +1,19 @@
+checkout change already present in src/: validating the definitive source
+ok   visitor-boleto-desktop {"viewport": "1280x1800", "orders": 1, "functions": ["generate-boleto"], "blocked_external_requests": 2}
+ok   visitor-boleto-mobile {"viewport": "390x844", "orders": 1, "functions": ["generate-boleto"], "blocked_external_requests": 2}
+ok   visitor-infinitepay-desktop {"viewport": "1280x1800", "orders": 1, "functions": ["create-infinitepay-checkout"], "blocked_external_requests": 4}
+ok   visitor-infinitepay-mobile {"viewport": "390x844", "orders": 1, "functions": ["create-infinitepay-checkout"], "blocked_external_requests": 4}
+ok   customer-boleto-desktop {"viewport": "1280x1800", "orders": 1, "functions": ["generate-boleto"], "blocked_external_requests": 2}
+ok   customer-boleto-mobile {"viewport": "390x844", "orders": 1, "functions": ["generate-boleto"], "blocked_external_requests": 2}
+ok   customer-infinitepay-desktop {"viewport": "1280x1800", "orders": 1, "functions": ["create-infinitepay-checkout"], "blocked_external_requests": 4}
+ok   customer-infinitepay-mobile {"viewport": "390x844", "orders": 1, "functions": ["create-infinitepay-checkout"], "blocked_external_requests": 4}
+ok   visitor-boleto-retry-after-failure {"viewport": "1280x1800", "orders": 2, "functions": ["generate-boleto", "generate-boleto"], "blocked_external_requests": 2}
+ok   visitor-infinitepay-retry-after-failure {"viewport": "390x844", "orders": 2, "functions": ["create-infinitepay-checkout", "create-infinitepay-checkout"], "blocked_external_requests": 4}
+ok   visitor-boleto-failure-then-pix {"viewport": "1280x1800", "orders": 2, "functions": ["generate-boleto", "generate-pix"], "blocked_external_requests": 2}
+ok   reload-notice-keeps-cart {"viewport": "390x844", "orders": 1, "functions": ["generate-boleto"], "blocked_external_requests": 4}
+ok   visitor-boleto-email-required-desktop {"viewport": "1280x1800", "orders": 1, "functions": ["generate-boleto"], "blocked_external_requests": 2}
+ok   visitor-boleto-email-required-mobile {"viewport": "390x844", "orders": 1, "functions": ["generate-boleto"], "blocked_external_requests": 2}
+ok   visitor-pix-preserved {"viewport": "1280x1800", "orders": 1, "functions": ["generate-pix"], "blocked_external_requests": 2}
+ok   visitor-whatsapp-preserved {"viewport": "390x844", "orders": 1, "functions": [], "blocked_external_requests": 2}
+ok   customer-pix-preserved {"viewport": "390x844", "orders": 1, "functions": ["generate-pix"], "blocked_external_requests": 2}
+17/17 scenarios passed
