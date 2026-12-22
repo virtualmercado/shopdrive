@@ -3,6 +3,7 @@
 -- NAO EXECUTAR AUTOMATICAMENTE. Somente com autorizacao expressa, pelo mecanismo oficial, em transacao unica.
 -- Restaura o texto homologado das sete funcoes, remove os gatilhos e as funcoes novas.
 -- Preserva todo o historico: as colunas novas permanecem (marcadas como descontinuadas), com o que registraram.
+-- A restricao da associacao comprador-pedido so volta ao texto original se nenhuma loja comercial a utilizou.
 -- Recusa enquanto a reversao deixaria algo sem protecao ou sem dono:
 --   - alguma loja autorizada a emitir (a autorizacao precisa ser desligada antes);
 --   - confirmacao de lojista ainda valida e nao consumida;
@@ -691,6 +692,16 @@ DROP FUNCTION public._asaas_order_binding_charge(uuid);
 DROP FUNCTION public._asaas_send_authorizer_allowed(uuid, uuid, uuid);
 DROP FUNCTION public._asaas_merchant_charge_issue_enabled(uuid);
 DROP FUNCTION public._lock_asaas_charge_order(uuid, text);
+
+-- A restricao original da associacao so volta se nenhuma loja comercial associou um comprador (linhas imutaveis).
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM public.asaas_order_payer_associations WHERE store_id <> '323c7e89-7d28-492f-b3bc-be9f7f014bf0'::uuid) THEN
+    ALTER TABLE public.asaas_order_payer_associations
+      DROP CONSTRAINT asaas_order_payer_associations_scope_check,
+      ADD CONSTRAINT asaas_order_payer_associations_homologation_check CHECK (((environment = 'sandbox'::text) AND (store_id = '323c7e89-7d28-492f-b3bc-be9f7f014bf0'::uuid) AND (store_asaas_customer_id = 'dc04f1b8-e19b-4695-95da-5336f4fb8650'::uuid)));
+  END IF;
+END $$;
 
 COMMENT ON COLUMN public.store_charges.order_sync_status IS 'DEPRECATED: migration 0104 revertida; historico preservado.';
 COMMENT ON COLUMN public.asaas_baas_ui_access.charge_issue_enabled IS 'DEPRECATED: migration 0104 revertida.';

@@ -1,0 +1,41 @@
+--- a/src/components/orders/OrderDetailsDialog.tsx	2026-12-22 04:00:06.909277419 +0000
++++ b/src/components/orders/OrderDetailsDialog.tsx	2026-12-22 04:11:17.844301414 +0000
+@@ -6,6 +6,7 @@
+ import { ptBR } from "date-fns/locale";
+ import { useEffect, useState } from "react";
+ import { OrderItemSortSelect } from "@/components/orders/OrderItemSortSelect";
++import { AsaasOrderBoleto } from "@/components/orders/AsaasOrderBoleto";
+ import {
+   DEFAULT_ORDER_ITEM_SORT_MODE,
+   isPositionedOrder,
+@@ -107,6 +108,8 @@
+ 
+             <Separator />
+ 
++            <AsaasOrderBoleto orderId={order.id} />
++
+             <div className="space-y-2">
+               <div className="flex justify-between text-sm">
+                 <span className="text-muted-foreground">Método de Pagamento:</span>
+--- a/src/hooks/useOrders.tsx	2026-12-22 04:00:06.965277421 +0000
++++ b/src/hooks/useOrders.tsx	2026-12-22 04:11:17.844301414 +0000
+@@ -167,7 +167,7 @@
+       const msg = String(err?.message || "");
+       toast({
+         title: "Erro",
+-        description: msg.includes("cancelado") ? msg : "Não foi possível atualizar o status do pedido.",
++        description: msg.includes("cancelado") || msg.includes("boleto Asaas") ? msg : "Não foi possível atualizar o status do pedido.",
+         variant: "destructive",
+       });
+     },
+--- a/src/components/orders/CreateOrderModal.tsx	2026-12-22 04:00:06.909277419 +0000
++++ b/src/components/orders/CreateOrderModal.tsx	2026-12-22 04:11:17.844301414 +0000
+@@ -509,7 +509,7 @@
+       const msg = String((error as any)?.message || "");
+       toast({
+         title: "Erro",
+-        description: msg.includes("Combinação indisponível") || msg.includes("Selecione as opções") || msg.includes("Estoque insuficiente") || msg.includes("cancelado")
++        description: msg.includes("Combinação indisponível") || msg.includes("Selecione as opções") || msg.includes("Estoque insuficiente") || msg.includes("cancelado") || msg.includes("boleto Asaas")
+           ? msg
+           : "Erro ao salvar pedido.",
+         variant: "destructive",

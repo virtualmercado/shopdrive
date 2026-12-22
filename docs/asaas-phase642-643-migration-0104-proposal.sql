@@ -13,6 +13,7 @@
 --   C. Emissao pelo lojista (6.4.3): o escopo existente passa a aceitar, alem do Master, o dono da loja com
 --      autorizacao individual (asaas_baas_ui_access.charge_issue_enabled, falsa para todas as lojas). Somente
 --      Sandbox. Funcoes novas, somente backend, registram a confirmacao do lojista e a associacao do comprador.
+-- Uma restricao e trocada: a associacao comprador-pedido deixa de ser exclusiva da loja de homologacao.
 -- Sete funcoes existentes sao reproduzidas do texto aplicado com apenas as alteracoes marcadas "0104".
 -- Ordem unica de bloqueios (a mesma da 0103): [subconta] -> bloqueio por pedido -> linha do pedido -> cobranca -> evento.
 -- Nenhum dado e alterado: nenhuma cobranca, pedido, evento, pagador ou autorizacao existente e modificado.
@@ -38,6 +39,10 @@ BEGIN
                         AND (e.sig LIKE 'public.replace_manual_order_items%' OR NOT has_function_privilege('authenticated', p.oid, 'EXECUTE')));
   IF v_owner IS NULL OR v_bad IS NOT NULL THEN
     RAISE EXCEPTION 'ASAAS_0104_PRECONDITION_FAILED: %', coalesce(v_bad, 'store_charges') USING ERRCODE = '55000';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'public.asaas_order_payer_associations'::regclass
+                   AND conname = 'asaas_order_payer_associations_homologation_check') THEN
+    RAISE EXCEPTION 'ASAAS_0104_ASSOCIATION_CONSTRAINT_NOT_AS_EXPECTED' USING ERRCODE = '55000';
   END IF;
   IF to_regprocedure('public._sync_order_from_asaas_charge()') IS NOT NULL
      OR EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'store_charges' AND column_name = 'order_sync_status')
@@ -73,6 +78,12 @@ ALTER TABLE public.store_charges
 COMMENT ON COLUMN public.store_charges.order_sync_status IS 'Resultado da sincronizacao com o pedido: applied, divergent (pedido nao alterado) ou review (revisao administrativa).';
 ALTER TABLE public.asaas_baas_ui_access ADD COLUMN charge_issue_enabled boolean NOT NULL DEFAULT false;
 COMMENT ON COLUMN public.asaas_baas_ui_access.charge_issue_enabled IS 'Autorizacao individual do lojista para emitir boleto Asaas pelo painel. Somente o Master altera.';
+-- Associacao comprador-pedido: a loja de homologacao continua presa ao seu unico pagador; as demais lojas passam a
+-- poder associar (somente Sandbox, somente pela funcao nova da secao 7). Todas as linhas existentes satisfazem a regra.
+ALTER TABLE public.asaas_order_payer_associations
+  DROP CONSTRAINT asaas_order_payer_associations_homologation_check,
+  ADD CONSTRAINT asaas_order_payer_associations_scope_check CHECK (environment = 'sandbox'
+    AND (store_id <> '323c7e89-7d28-492f-b3bc-be9f7f014bf0'::uuid OR store_asaas_customer_id = 'dc04f1b8-e19b-4695-95da-5336f4fb8650'::uuid));
 
 -- ----------------------------------------------------------------------------
 -- 2. Funcoes auxiliares (somente o dono executa; chamadas por funcoes e gatilhos que ja rodam como o dono).
@@ -1180,6 +1191,11 @@ BEGIN
      OR EXISTS (SELECT 1 FROM pg_trigger t WHERE NOT t.tgisinternal AND t.tgrelid = 'public.store_charges'::regclass
                   AND t.tgtype & 2 = 2 AND t.tgname > 'zz_asaas_charge_order_sync') THEN
     RAISE EXCEPTION 'ASAAS_0104_TRIGGERS_NOT_AS_EXPECTED' USING ERRCODE = '55000';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'public.asaas_order_payer_associations'::regclass
+                   AND conname = 'asaas_order_payer_associations_scope_check' AND convalidated)
+     OR NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'public.store_charges'::regclass AND conname = 'store_charges_order_sync_check' AND convalidated) THEN
+    RAISE EXCEPTION 'ASAAS_0104_CONSTRAINTS_NOT_AS_EXPECTED' USING ERRCODE = '55000';
   END IF;
   -- Nenhuma loja sai desta migration autorizada a emitir, e nenhuma cobranca existente foi marcada.
   IF EXISTS (SELECT 1 FROM public.asaas_baas_ui_access WHERE charge_issue_enabled)
