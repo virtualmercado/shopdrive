@@ -80,3 +80,35 @@ bash scripts/test-asaas-financial-webhook-scope.sh    # recebimento financeiro p
 bash scripts/test-asaas-order-boleto-ui.sh            # navegador, cópia isolada
 bash scripts/test-asaas-merchant-charge.sh            # emissão pelo lojista (não repetido nesta etapa)
 ```
+
+## 7. Implantação (23/12/2026)
+Autorização expressa do usuário pelos hashes do commit `e29ae82c` (migration 0104 `208ce0ab…404f`). Situação: **aplicada, implantada e publicada.** Nenhuma chamada ao Asaas, nenhuma cobrança emitida, nenhum pedido criado, Fase 6.4.4 não iniciada. Esta seção prevalece sobre as menções anteriores a "nada aplicado".
+
+| Etapa | Resultado |
+|---|---|
+| Hashes dos dez arquivos | Idênticos aos do relatório |
+| Conferência prévia | 9/9 |
+| Migration 0104 (mecanismo oficial) | `drizzle/migrations/0104_asaas_phase642_643_order_sync_merchant_scope.sql`, idêntica byte a byte ao arquivo aprovado |
+| Conferência posterior | 12/12 |
+| `asaas-webhook` | Implantada; mudou somente `financialWiring.ts` (`a2342022…b10c`) |
+| `asaas-manage-charge` | Implantada; `index.ts` (`e9cb1d01…5a1f`) e `merchant.ts` (`855291d5…90ed`) |
+| Tela de pedidos | Patch aplicado sem rejeições, dois arquivos novos, build e tipos sem erros, regras da tela 4/4 |
+| Publicação | Commit `ca1c21f1`, https://shopdrive.com.br |
+
+Verificações após a implantação:
+- Dados preservados (comparação por hash antes e depois): 1 cobrança (liquidada), pedido sintético, 2 eventos financeiros, associação do comprador e 236 pedidos, todos inalterados. Sem reprocessamento retroativo: o pedido sintético permanece como estava e a cobrança antiga fica sem marca de sincronização.
+- Travas: nenhuma loja autorizada a emitir (`charge_issue_enabled` falso nas 2 linhas), `MERCHANT_CHARGE_EXECUTION_ENABLED = false`, `CHARGE_EXTERNAL_EXECUTION_ENABLED = false`, nenhuma subconta fora do Sandbox, nenhum agendamento Asaas.
+- Funções publicadas, somente com pedidos sem autorização: emissão pelo lojista sem sessão → 401; notificação de cobrança sem token ou com token desconhecido → 401 `invalid_token`, sem gravação; OPTIONS 200.
+- Gateways existentes: boleto sem capacidade → aviso de atualizar a página, sem cobrança; InfinitePay com pedido desconhecido → 403 "Pedido não autorizado."; PIX e cartão respondendo.
+- Site publicado, desktop (1280x1800) e celular (390x844): página inicial, login, loja pública com preços e rota de checkout sem erros de página; a versão no ar contém a seção "Boleto Asaas".
+
+Divergência tratada sem interrupção: a cópia de `operations.ts` na área de proposta estava com a chave de execução da homologação ligada (resto da janela da Fase 6.3) e não constava entre os hashes aprovados. **Não foi implantada**; permaneceu o arquivo já publicado, com a chave desligada, e a cópia da proposta foi igualada a ele.
+
+Não verificado: painel de pedidos com sessão real de lojista no site publicado (sem credenciais de teste); a seção só aparece para loja autorizada e hoje não há nenhuma.
+
+### Pré-requisitos obrigatórios registrados
+1. **Antes da primeira habilitação comercial de uma loja:** configurar os webhooks financeiros (`PAYMENT_*`) da respectiva subconta. Exige chamada ao Asaas e autorização própria.
+2. **Antes da liberação comercial definitiva:** recuperação programada dos eventos pendentes (hoje só existe a recuperação manual pelo Master).
+
+Reversão (somente manual e com aprovação): tela, funções (`asaas-webhook` antes do SQL), SQL `46ea9bc8…037f`.
+

@@ -5,7 +5,7 @@ import { CHARGE_PAYER, CHARGE_STORE, describeBankSlip, describePaymentList, isDa
   serializeChargePayload, type ProviderPayment } from "./charge.ts";
 
 /** Opens the issue path. While false every action answers ASAAS_PHASE_63_NOT_AUTHORIZED and nothing is called. */
-export const CHARGE_EXTERNAL_EXECUTION_ENABLED: boolean = true;
+export const CHARGE_EXTERNAL_EXECUTION_ENABLED: boolean = false;
 /**
  * Reconciliation-only window, valid only while the switch above is false: the single charge named here may be
  * read, diagnosed and reconciled (GET only) by the controlled Master. Nothing can be created or sent.
