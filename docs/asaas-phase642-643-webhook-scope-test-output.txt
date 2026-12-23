@@ -1,0 +1,46 @@
+== proposed wiring: scope per authorized Sandbox subaccount (simulated database and provider) ==
+[0m[32mCheck[0m asaas-webhook/financialScope_test.ts
+[0m[38;5;245mrunning 12 tests from ./asaas-webhook/financialScope_test.ts[0m
+homologation preserved: its token is accepted and the event is stored for the homologation store ... [0m[32mok[0m [0m[38;5;245m(11ms)[0m
+authorized commercial subaccount: its own token is accepted and the event is stored for its own store only ... [0m[32mok[0m [0m[38;5;245m(1ms)[0m
+not authorized, Production-only, unknown and malformed tokens: 401, nothing stored, read or fetched ... [0m[32mok[0m [0m[38;5;245m(1ms)[0m
+scope question fails or answers incompletely: refused (fail-closed), homologation included ... [0m[32mok[0m [0m[38;5;245m(1ms)[0m
+store scope: no database function and no provider call for a store the database does not allow ... [0m[32mok[0m [0m[38;5;245m(1ms)[0m
+official reads: each store is read with its own subaccount credential, Sandbox host, GET only ... [0m[32mok[0m [0m[38;5;245m(11ms)[0m
+official reads: the subaccount row must be the one the database allowed; a swapped or unfinished row is refused ... [0m[32mok[0m [0m[38;5;245m(2ms)[0m
+authorization withdrawn: closed for a store that never issued, still received for a store with a boleto already sent ... [0m[32mok[0m [0m[38;5;245m(1ms)[0m
+Production stays blocked: any environment but exactly Sandbox closes the whole path (503, nothing asked) ... [0m[32mok[0m [0m[38;5;245m(1ms)[0m
+database contract: the scope call uses exactly the parameter names of the proposed migration 0104 ... [0m[32mok[0m [0m[38;5;245m(2ms)[0m
+manual recovery: the Master recovers an allowed store; other stores, Production and non-administrators are refused ... [0m[32mok[0m [0m[38;5;245m(1ms)[0m
+recovery job body: job token required; only stores the database allows are recovered ... [0m[32mok[0m [0m[38;5;245m(1ms)[0m
+
+[0m[32mok[0m | 12 passed | 0 failed [0m[38;5;245m(47ms)[0m
+
+== financial handler (deployed, unchanged): authentication, storage before success, routing ==
+[0m[32mCheck[0m asaas-webhook/financialWebhook_test.ts
+[0m[38;5;245mrunning 20 tests from ./asaas-webhook/financialWebhook_test.ts[0m
+amounts are exact two-decimal text; excessive precision is rejected ... [0m[32mok[0m [0m[38;5;245m(686µs)[0m
+the stored payload keeps no personal, card or link data; embedded refunds are a summary, never a charge total ... [0m[32mok[0m [0m[38;5;245m(1ms)[0m
+refund totals: every concluded refund counts, more than 50 items included ... [0m[32mok[0m [0m[38;5;245m(638µs)[0m
+refund totals: a list that is incomplete, ambiguous or invalid never yields a total ... [0m[32mok[0m [0m[38;5;245m(211µs)[0m
+official refund pages: complete only when contiguous, finished and consistent with totalCount ... [0m[32mok[0m [0m[38;5;245m(435µs)[0m
+an absent optional amount is null; a present but invalid amount is reported, never dropped ... [0m[32mok[0m [0m[38;5;245m(163µs)[0m
+an event without a usable payment stays identifiable; one without identity is refused ... [0m[32mok[0m [0m[38;5;245m(172µs)[0m
+wrong, short or missing token is refused before anything is read or stored ... [0m[32mok[0m [0m[38;5;245m(6ms)[0m
+a lookup returning another account's hash does not authenticate ... [0m[32mok[0m [0m[38;5;245m(517µs)[0m
+store comes from the authenticated account; the body cannot choose it ... [0m[32mok[0m [0m[38;5;245m(771µs)[0m
+the event is stored before it is processed, then waiting events are recovered ... [0m[32mok[0m [0m[38;5;245m(554µs)[0m
+storage failure never answers success ... [0m[32mok[0m [0m[38;5;245m(1ms)[0m
+processing failure after storage answers success and leaves the event recoverable ... [0m[32mok[0m [0m[38;5;245m(776µs)[0m
+duplicates: finished ones are not processed again, pending ones are retried ... [0m[32mok[0m [0m[38;5;245m(1ms)[0m
+database verdicts map to answers; refusals inside the database are not success ... [0m[32mok[0m [0m[38;5;245m(1ms)[0m
+reconciliation: begin, simulated official read, apply under the revision; only when the database asks ... [0m[32mok[0m [0m[38;5;245m(2ms)[0m
+reconciliation of paid charges reads the whole simulated refund list; a partial list is sent as incomplete ... [0m[32mok[0m [0m[38;5;245m(607µs)[0m
+recovery does not depend on a new webhook: bounded stores and batches, official reads only when asked ... [0m[32mok[0m [0m[38;5;245m(413µs)[0m
+malformed bodies are refused after authentication ... [0m[32mok[0m [0m[38;5;245m(877µs)[0m
+routing: account events keep the existing handler; a charge event never reaches it, even when the financial path is unavailable ... [0m[32mok[0m [0m[38;5;245m(1ms)[0m
+
+[0m[32mok[0m | 20 passed | 0 failed [0m[38;5;245m(31ms)[0m
+
+== deployed entry point with the proposed wiring: type-check (never executed) ==
+[0m[32mCheck[0m asaas-webhook/index.ts

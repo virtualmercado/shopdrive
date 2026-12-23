@@ -1,0 +1,81 @@
+ok   A01 the seven replica functions to be replaced have the exact bodies read on the hosted database
+ok   A02 no platform role named, no transaction control, no role, owner, default-privilege or trigger-disabling statement
+ok   A03 each replaced function is the hosted text plus only the marked 0104 lines
+ok   A04 a function that differs from the homologated body: proposal refused, nothing changed
+ok   A05 a variant that would let visitors execute the new functions is refused by the final check, full rollback
+ok   A06 pre-application conference: every row true on the replica
+ok   A07 the proposal applies in one transaction with every final check passing
+ok   A08 the already settled homologation charge and its order are untouched (order still pending, no synchronization mark) and no store is authorized to issue
+ok   A09 post-application conference: every row true on the replica
+ok   A10 a second application is refused
+ok   S01 PAYMENT_CONFIRMED: charge confirmed, order payment approved and order confirmed, in the same transaction, no stock movement
+ok   S02 later PAYMENT_RECEIVED: the charge becomes settled (distinct from confirmed) and the order is not changed again
+ok   S03 a repeated notification changes neither the charge nor the order (idempotent)
+ok   S04 direct settlement (PAYMENT_RECEIVED without a previous confirmation) approves the order
+ok   S05 official reconciliation (confirmed state read from the provider) applies the same synchronization
+ok   S06 official reconciliation of the settlement: charge settled, order not changed again
+ok   S07 a more advanced commercial situation is preserved: only the payment becomes approved
+ok   S08 payment of a cancelled order: the charge keeps the true financial situation, the order is not reopened, divergence recorded, no stock movement
+ok   S09 order total different from the authorized amount: divergence, order untouched
+ok   S10 the divergence persists at settlement and never approves the order
+ok   S11 payer no longer proven for the order: divergence, order untouched
+ok   S12 order already approved by other means: nothing changes and the case is registered for review
+ok   S13 a notification with other terms is held by the existing verdicts: neither charge nor order changes
+ok   S14 overdue and viewed notifications never touch the order
+ok   S15 an overdue boleto paid later approves the order
+ok   S16 the Master lists exactly the divergences for review; a merchant cannot
+ok   S17 a full refund after approval is only registered for review: the order and the stock are not touched (Phase 6.4.4)
+ok   C01 a notification arriving while another operation holds the order (issue, checkout) waits for it and then applies: same lock order, no deadlock
+ok   C02 confirmation and settlement processed at the same time: one approval of the order, charge settled, both notifications concluded
+ok   C03 safety net: a charge change that did not take the order lock first never waits holding the charge; it is undone and nothing is half applied
+ok   C04 settlement racing a second issue click and a checkout attempt on the same order: order approved once, still one charge, no checkout attempt (0103 preserved)
+ok   I01 an order without Asaas charge is edited exactly as before (values, items, payment method)
+ok   I02 an order without Asaas charge is cancelled and deleted exactly as before
+ok   I03 charge reserved: items, quantities, prices, freight, total, customer, cancellation and deletion refused; notes, names and item order still editable; no stock movement
+ok   I03 charge inconclusive: items, quantities, prices, freight, total, customer, cancellation and deletion refused; notes, names and item order still editable; no stock movement
+ok   I03 charge active (linked): items, quantities, prices, freight, total, customer, cancellation and deletion refused; notes, names and item order still editable; no stock movement
+ok   I03 charge paid: items, quantities, prices, freight, total, customer, cancellation and deletion refused; notes, names and item order still editable; no stock movement
+ok   I04 the panel edit of an order with an active boleto that keeps items and values is accepted (notes saved), without touching items or stock
+ok   I05 the same edit with different items is refused as a whole: items kept, stock not returned
+ok   I06 commercial progress (shipped, delivered) of an order with an active boleto is still allowed
+ok   I07 provider refusal proven: the order can be edited and cancelled again; deletion stays refused (financial history)
+ok   I07 charge cancelled: the order can be edited and cancelled again; deletion stays refused (financial history)
+ok   I07 charge fully refunded: the order can be edited and cancelled again; deletion stays refused (financial history)
+ok   I08 charge reserved: change to another payment method, to none or to "to be arranged" refused; unchanged method and change to boleto accepted; charge and stock untouched
+ok   I08 charge being sent: change to another payment method, to none or to "to be arranged" refused; unchanged method and change to boleto accepted; charge and stock untouched
+ok   I08 charge inconclusive: change to another payment method, to none or to "to be arranged" refused; unchanged method and change to boleto accepted; charge and stock untouched
+ok   I08 charge active (linked): change to another payment method, to none or to "to be arranged" refused; unchanged method and change to boleto accepted; charge and stock untouched
+ok   I08 charge paid: change to another payment method, to none or to "to be arranged" refused; unchanged method and change to boleto accepted; charge and stock untouched
+ok   I09 the panel edit that only changes the payment method of an order with an active boleto is refused as a whole (nothing saved, message shown by the panel)
+ok   I10 the 0103 exclusivity is unchanged on that order: legacy boleto, InfinitePay and checkout claims are still refused, no attempt recorded
+ok   I11 provider refusal proven: the payment method can be changed again, as the other terms; the order still does not go back to the legacy gateways (release is Phase 6.4.4)
+ok   I11 charge cancelled: the payment method can be changed again, as the other terms; the order still does not go back to the legacy gateways (release is Phase 6.4.4)
+ok   I11 charge fully refunded: the payment method can be changed again, as the other terms; the order still does not go back to the legacy gateways (release is Phase 6.4.4)
+ok   I12 an order without Asaas charge changes payment method and goes to "to be arranged" exactly as before
+ok   W01 homologation store: recognised by store and by token hash, bound to its own subaccount, Sandbox
+ok   W02 commercial store with an approved subaccount but without the Master authorization, and a store without subaccount: refused, nothing disclosed
+ok   W03 no identifier, both identifiers, malformed hash and unknown token: refused
+ok   W04 visitors, merchants and the Master session cannot ask the scope: backend only
+ok   W05 the homologation store with any other subaccount is refused, and a Production subaccount is never recognised, authorized or not
+ok   M01 without the individual authorization the panel reading answers "not available" and nothing else
+ok   M02 a store owner without the individual authorization cannot use the Asaas scope (payer, charge)
+ok   M03 the Master cannot authorize a store that does not have the visual access enabled
+ok   M04 only the Master grants the individual authorization (a merchant cannot grant it to himself)
+ok   W06 after the individual authorization the commercial subaccount is recognised by store and by token, each store with its own subaccount
+ok   M05 authorized owner: the reading shows an eligible order, amount from the order, buyer document already on file
+ok   M06 another store owner sees nothing; an order without registered customer asks for the document; "to be arranged" and below-minimum orders are not eligible
+ok   M07 isolation: another owner on this store, an owner on his unauthorized store, this owner on another store, Production, and the Master outside the homologation store are all refused
+ok   M08 buyer registered as payer by the authorized owner through the existing functions (reserve, own confirmation, single send claim, link); other callers refused
+ok   M09 charge of a commercial order: amount from the order, owner confirmation bound to the exact content, other content refused, two simultaneous confirmations yield a single send
+ok   M10 a second issue click during the send is answered "reconcile" (never a new charge); once linked the panel shows situation, amount, due date, line and link, without provider ids
+ok   M11 payment of the commercial boleto: order approved and confirmed, the panel shows confirmation and settlement dates, stock untouched
+ok   M12 order without registered customer: charge refused until the owner associates the informed payer (once, immutable); then it is reserved
+ok   M13 the homologation (Master) path still reserves, authorizes and claims exactly as before
+ok   M14 withdrawing the individual authorization closes the scope and the panel reading immediately
+ok   W07 authorization withdrawn: a store that already sent a boleto keeps having its payment notifications received; a store that never issued is closed again
+ok   R01 the reversal is refused while a store is authorized to issue
+ok   R02 the reversal is refused while a merchant charge is still in the middle of a send
+ok   R03 the reversal then restores the seven homologated bodies and removes triggers and new functions, keeping every charge, order and synchronization record
+
+78/78 checks passed
+exit=0

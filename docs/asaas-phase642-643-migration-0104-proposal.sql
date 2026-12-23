@@ -9,10 +9,14 @@
 --      (loja, subconta, pagador, valor, pedido encerrado) ficam registradas na cobranca e o pedido nao e tocado.
 --      Nenhum movimento de estoque. A cobranca guarda a situacao financeira verdadeira em qualquer caso.
 --   B. Integridade (6.4.2): com cobranca Asaas em andamento, itens, valores, frete e cliente do pedido nao mudam,
---      e o pedido nao e cancelado nem excluido. Edicoes que nao tocam esses termos continuam permitidas.
+--      a forma de pagamento so pode passar a boleto (nunca a outro meio nem a "a combinar"), e o pedido nao e
+--      cancelado nem excluido. Edicoes que nao tocam esses termos continuam permitidas.
 --   C. Emissao pelo lojista (6.4.3): o escopo existente passa a aceitar, alem do Master, o dono da loja com
 --      autorizacao individual (asaas_baas_ui_access.charge_issue_enabled, falsa para todas as lojas). Somente
 --      Sandbox. Funcoes novas, somente backend, registram a confirmacao do lojista e a associacao do comprador.
+--   D. Recebimento financeiro (6.4.2): uma funcao nova, somente backend, diz se a subconta Sandbox de uma loja
+--      pode ter notificacoes de cobranca recebidas e conciliadas: a loja de homologacao (presa a sua subconta) e as
+--      lojas com autorizacao individual do Master, ou que ja tem cobranca enviada pela propria subconta.
 -- Uma restricao e trocada: a associacao comprador-pedido deixa de ser exclusiva da loja de homologacao.
 -- Sete funcoes existentes sao reproduzidas do texto aplicado com apenas as alteracoes marcadas "0104".
 -- Ordem unica de bloqueios (a mesma da 0103): [subconta] -> bloqueio por pedido -> linha do pedido -> cobranca -> evento.
@@ -612,6 +616,15 @@ BEGIN
         USING ERRCODE = 'P0001', DETAIL = 'ASAAS_ORDER_FINANCIAL_TERMS_LOCKED';
     END IF;
   END IF;
+  -- Forma de pagamento: com boleto Asaas em andamento, so e aceita a troca para boleto (a forma da propria cobranca).
+  -- Outro meio de pagamento e o pagamento "a combinar" sao recusados; as regras de exclusividade da 0103 nao mudam.
+  IF (NEW.payment_method IS DISTINCT FROM OLD.payment_method AND NEW.payment_method IS DISTINCT FROM 'boleto')
+     OR (lower(coalesce(NEW.payment_status, '')) = 'aguardando_combinar' AND lower(coalesce(OLD.payment_status, '')) <> 'aguardando_combinar') THEN
+    IF public._asaas_order_binding_charge(OLD.id) THEN
+      RAISE EXCEPTION 'Este pedido tem um boleto Asaas em andamento. A forma de pagamento não pode ser alterada.'
+        USING ERRCODE = 'P0001', DETAIL = 'ASAAS_ORDER_PAYMENT_METHOD_LOCKED';
+    END IF;
+  END IF;
   IF (lower(coalesce(NEW.status, '')) = ANY (v_bad_status) AND lower(coalesce(OLD.status, '')) IS DISTINCT FROM lower(coalesce(NEW.status, '')))
      OR (lower(coalesce(NEW.payment_status, '')) = ANY (v_bad_pay) AND lower(coalesce(OLD.payment_status, '')) IS DISTINCT FROM lower(coalesce(NEW.payment_status, ''))) THEN
     IF public._asaas_order_binding_charge(OLD.id) THEN
@@ -1120,6 +1133,41 @@ BEGIN
     FROM (SELECT * FROM public.store_charges WHERE order_sync_status IN ('divergent', 'review') ORDER BY order_synced_at DESC LIMIT 200) c), '[]'::jsonb);
 END; $$;
 
+-- Recebimento financeiro: a subconta Sandbox de uma loja, identificada pela loja ou pelo hash do token do webhook
+-- (exatamente um dos dois). Aceita: a loja de homologacao com a sua subconta; e, para as demais lojas, a autorizacao
+-- individual do Master ou uma cobranca ja enviada por essa mesma subconta (retirar a autorizacao impede novas
+-- emissoes, mas nunca deixa sem registro o pagamento de um boleto ja emitido). Production nao e consultada.
+CREATE FUNCTION public.resolve_asaas_financial_webhook_scope(p_store_id uuid, p_webhook_token_hash text)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'pg_catalog', 'public', 'pg_temp' AS $$
+DECLARE a public.store_asaas_accounts%ROWTYPE;
+BEGIN
+  PERFORM public._assert_asaas_financial_executor();
+  IF (p_store_id IS NULL) = (p_webhook_token_hash IS NULL)
+     OR (p_webhook_token_hash IS NOT NULL AND p_webhook_token_hash !~ '^[0-9a-f]{64}$') THEN
+    RETURN jsonb_build_object('state', 'forbidden');
+  END IF;
+  IF p_store_id IS NOT NULL THEN
+    SELECT * INTO a FROM public.store_asaas_accounts WHERE store_id = p_store_id AND environment = 'sandbox';
+  ELSE
+    SELECT * INTO a FROM public.store_asaas_accounts WHERE webhook_token_hash = p_webhook_token_hash AND environment = 'sandbox';
+  END IF;
+  IF NOT FOUND OR nullif(btrim(a.asaas_account_id), '') IS NULL THEN
+    RETURN jsonb_build_object('state', 'forbidden');
+  END IF;
+  IF a.store_id = '323c7e89-7d28-492f-b3bc-be9f7f014bf0'::uuid THEN
+    IF a.asaas_account_id IS DISTINCT FROM '111ce0e7-8dd0-4348-97bd-4b25add64fb0' THEN
+      RETURN jsonb_build_object('state', 'forbidden');
+    END IF;
+  ELSIF a.asaas_account_id = '111ce0e7-8dd0-4348-97bd-4b25add64fb0'
+     OR NOT (public._asaas_merchant_charge_issue_enabled(a.store_id)
+             OR EXISTS (SELECT 1 FROM public.store_charges c WHERE c.store_id = a.store_id AND c.environment = a.environment
+                          AND c.store_asaas_account_id = a.id AND c.reservation_state IN ('sending', 'unknown', 'linked'))) THEN
+    RETURN jsonb_build_object('state', 'forbidden');
+  END IF;
+  RETURN jsonb_build_object('state', 'allowed', 'storeId', a.store_id, 'environment', a.environment,
+                            'asaasAccountId', a.asaas_account_id, 'webhookTokenHash', a.webhook_token_hash);
+END; $$;
+
 -- ----------------------------------------------------------------------------
 -- 8. Privilegios: somente revogacoes e concessoes pontuais nas funcoes novas. Nenhum privilegio padrao e alterado.
 -- ----------------------------------------------------------------------------
@@ -1130,9 +1178,10 @@ BEGIN
            AND p.proname IN ('_lock_asaas_charge_order', '_asaas_merchant_charge_issue_enabled', '_asaas_send_authorizer_allowed',
              '_asaas_order_binding_charge', '_sync_order_from_asaas_charge', '_guard_order_asaas_charge', '_guard_order_item_asaas_charge',
              'merchant_authorize_asaas_charge_send', 'merchant_authorize_asaas_customer_send', 'merchant_associate_asaas_order_payer',
-             'get_my_asaas_order_charge', 'admin_set_asaas_merchant_charge_issue', 'admin_list_asaas_order_sync_reviews') LOOP
+             'get_my_asaas_order_charge', 'admin_set_asaas_merchant_charge_issue', 'admin_list_asaas_order_sync_reviews',
+             'resolve_asaas_financial_webhook_scope') LOOP
     EXECUTE format('REVOKE ALL ON FUNCTION %s FROM PUBLIC, anon, authenticated, service_role', r.sig);
-    IF r.proname LIKE 'merchant\_%' THEN EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO service_role', r.sig); END IF;
+    IF r.proname LIKE 'merchant\_%' OR r.proname = 'resolve_asaas_financial_webhook_scope' THEN EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO service_role', r.sig); END IF;
     IF r.proname IN ('get_my_asaas_order_charge', 'admin_set_asaas_merchant_charge_issue', 'admin_list_asaas_order_sync_reviews') THEN
       EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO authenticated', r.sig);
     END IF;
@@ -1169,19 +1218,29 @@ BEGIN
     AND p.proname IN ('_lock_asaas_charge_order', '_asaas_merchant_charge_issue_enabled', '_asaas_send_authorizer_allowed',
       '_asaas_order_binding_charge', '_sync_order_from_asaas_charge', '_guard_order_asaas_charge', '_guard_order_item_asaas_charge',
       'merchant_authorize_asaas_charge_send', 'merchant_authorize_asaas_customer_send', 'merchant_associate_asaas_order_payer',
-      'get_my_asaas_order_charge', 'admin_set_asaas_merchant_charge_issue', 'admin_list_asaas_order_sync_reviews')
+      'get_my_asaas_order_charge', 'admin_set_asaas_merchant_charge_issue', 'admin_list_asaas_order_sync_reviews',
+      'resolve_asaas_financial_webhook_scope')
     AND (p.proowner <> v_owner OR has_function_privilege('anon', p.oid, 'EXECUTE')
          OR EXISTS (SELECT 1 FROM aclexplode(p.proacl) x WHERE x.grantee = 0)
          OR (has_function_privilege('authenticated', p.oid, 'EXECUTE')
              AND p.proname NOT IN ('get_my_asaas_order_charge', 'admin_set_asaas_merchant_charge_issue', 'admin_list_asaas_order_sync_reviews'))
-         OR (has_function_privilege('service_role', p.oid, 'EXECUTE') AND p.proname NOT LIKE 'merchant\_%')
-         OR (p.proname LIKE 'merchant\_%' AND split_part(p.prosrc, 'BEGIN', 2) !~ '^\s+PERFORM public\._assert_asaas_financial_executor\(\);'));
+         OR (has_function_privilege('service_role', p.oid, 'EXECUTE') AND p.proname NOT LIKE 'merchant\_%' AND p.proname <> 'resolve_asaas_financial_webhook_scope')
+         OR ((p.proname LIKE 'merchant\_%' OR p.proname = 'resolve_asaas_financial_webhook_scope') AND split_part(p.prosrc, 'BEGIN', 2) !~ '^\s+PERFORM public\._assert_asaas_financial_executor\(\);'));
   IF v_bad IS NOT NULL OR (SELECT count(*) FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace
        AND p.proname IN ('_lock_asaas_charge_order', '_asaas_merchant_charge_issue_enabled', '_asaas_send_authorizer_allowed',
       '_asaas_order_binding_charge', '_sync_order_from_asaas_charge', '_guard_order_asaas_charge', '_guard_order_item_asaas_charge',
       'merchant_authorize_asaas_charge_send', 'merchant_authorize_asaas_customer_send', 'merchant_associate_asaas_order_payer',
-      'get_my_asaas_order_charge', 'admin_set_asaas_merchant_charge_issue', 'admin_list_asaas_order_sync_reviews')) <> 13 THEN
+      'get_my_asaas_order_charge', 'admin_set_asaas_merchant_charge_issue', 'admin_list_asaas_order_sync_reviews',
+      'resolve_asaas_financial_webhook_scope')) <> 14 THEN
     RAISE EXCEPTION 'ASAAS_0104_NEW_FUNCTION_NOT_SAFE: %', coalesce(v_bad, 'count') USING ERRCODE = '55000';
+  END IF;
+  -- Recebimento financeiro: somente Sandbox, loja de homologacao presa a sua subconta; trava da forma de pagamento presente.
+  IF NOT EXISTS (SELECT 1 FROM pg_proc p WHERE p.oid = 'public.resolve_asaas_financial_webhook_scope(uuid,text)'::regprocedure AND p.prosecdef
+                   AND position('production' in lower(p.prosrc)) = 0 AND position('environment = ''sandbox''' in p.prosrc) > 0
+                   AND position('111ce0e7-8dd0-4348-97bd-4b25add64fb0' in p.prosrc) > 0)
+     OR NOT EXISTS (SELECT 1 FROM pg_proc p WHERE p.oid = 'public._guard_order_asaas_charge()'::regprocedure
+                      AND position('ASAAS_ORDER_PAYMENT_METHOD_LOCKED' in p.prosrc) > 0) THEN
+    RAISE EXCEPTION 'ASAAS_0104_WEBHOOK_SCOPE_OR_PAYMENT_LOCK_NOT_SAFE' USING ERRCODE = '55000';
   END IF;
   -- Gatilhos presentes, habilitados e na posicao esperada.
   IF (SELECT count(*) FROM pg_trigger t WHERE NOT t.tgisinternal AND t.tgenabled = 'O' AND (

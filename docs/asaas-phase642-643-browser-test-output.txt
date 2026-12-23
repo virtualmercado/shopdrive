@@ -1,0 +1,18 @@
+ok   desktop: store without the authorization: the order detail shows no Asaas section at all
+ok   desktop: order with payment to be arranged: issue button disabled with the reason
+ok   desktop: issue: confirmation shows order, buyer, amount and due date; out-of-range date refused; one request without amount; then situation, line, link and no second issue button
+ok   desktop: buyer document: invalid CPF refused on screen, valid one sent as digits; a refusal by another payment in progress is shown in plain words and no boleto appears
+ok   desktop: inconclusive issue: only "Verificar emissão" is offered, it sends a verification (never a new issue) and explains that no duplicate was created
+ok   desktop: paid boleto: confirmation date, settlement shown separately, payable line hidden; a divergence is told to the merchant as a review
+ok   desktop: order with an active boleto: the refused edit keeps the form open and shows the message about the payment method
+ok   desktop: no page error, no direct table write, no request reached a backend or Asaas
+ok   mobile: store without the authorization: the order detail shows no Asaas section at all
+ok   mobile: order with payment to be arranged: issue button disabled with the reason
+ok   mobile: issue: confirmation shows order, buyer, amount and due date; out-of-range date refused; one request without amount; then situation, line, link and no second issue button
+ok   mobile: buyer document: invalid CPF refused on screen, valid one sent as digits; a refusal by another payment in progress is shown in plain words and no boleto appears
+ok   mobile: inconclusive issue: only "Verificar emissão" is offered, it sends a verification (never a new issue) and explains that no duplicate was created
+ok   mobile: paid boleto: confirmation date, settlement shown separately, payable line hidden; a divergence is told to the merchant as a review
+ok   mobile: order with an active boleto: the refused edit keeps the form open and shows the message about the payment method
+ok   mobile: no page error, no direct table write, no request reached a backend or Asaas
+
+16/16 checks passed

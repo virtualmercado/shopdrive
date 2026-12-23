@@ -176,7 +176,7 @@ def main():
     record(charge(homolog_c) == 'settled|-|-' and order_state(homolog_o) == 'pending|pending' and su("SELECT count(*) FROM public.asaas_baas_ui_access WHERE charge_issue_enabled;") == '0',
            'A08 the already settled homologation charge and its order are untouched (order still pending, no synchronization mark) and no store is authorized to issue')
     rc, bad, n, e = h.conference(POST)
-    record(rc == 0 and n == 10 and not bad, 'A09 post-application conference: every row true on the replica', (bad, n, e[-300:]))
+    record(rc == 0 and n == 12 and not bad, 'A09 post-application conference: every row true on the replica', (bad, n, e[-300:]))
     pr = h.runtext(PG, text)
     record(pr.returncode != 0 and 'ASAAS_0104_PRECONDITION_FAILED' in pr.stderr, 'A10 a second application is refused', err(pr))
 
@@ -305,6 +305,62 @@ def main():
         dl = run(PG, f"DELETE FROM public.orders WHERE id = '{o}';")
         record(pr.returncode == 0 and dl.returncode != 0 and 'boleto Asaas' in dl.stderr, f'I07 {label}: the order can be edited and cancelled again; deletion stays refused (financial history)', err(pr) or err(dl))
 
+    # Payment method (final adjustment): locked while the Asaas charge binds the order; only the change to boleto is accepted.
+    LOCK = 'ASAAS_ORDER_PAYMENT_METHOD_LOCKED'
+    for label, state in (('reserved', 'reserved'), ('being sent', 'sending'), ('inconclusive', 'unknown'), ('active (linked)', 'linked'), ('paid', 'settled')):
+        o, c = g.charge_in(state)                                   # the order was created with payment method pix
+        got = {m: run(PG, f"UPDATE public.orders SET payment_method = {m} WHERE id = '{o}';") for m in ("'whatsapp'", "'cartao_credito'", "'dinheiro'", "'cartao_debito'", "NULL")}
+        got['to be arranged'] = run(PG, f"UPDATE public.orders SET payment_status = 'aguardando_combinar' WHERE id = '{o}';")
+        refused = all(x.returncode != 0 and 'boleto Asaas' in x.stderr and LOCK in x.stderr for x in got.values())
+        same = run(PG, f"UPDATE public.orders SET payment_method = 'pix', notes = 'mesma forma' WHERE id = '{o}';")
+        boleto = run(PG, f"UPDATE public.orders SET payment_method = 'boleto' WHERE id = '{o}';")
+        back = run(PG, f"UPDATE public.orders SET payment_method = 'pix' WHERE id = '{o}';")
+        record(refused and same.returncode == 0 and boleto.returncode == 0 and back.returncode != 0 and LOCK in back.stderr
+               and order_state(o, 'payment_method') == 'boleto' and g.charges(o) == '1' and moves(o) == '0',
+               f'I08 charge {label}: change to another payment method, to none or to "to be arranged" refused; unchanged method and change to boleto accepted; charge and stock untouched',
+               {k: err(x) for k, x in got.items() if not (x.returncode != 0 and LOCK in x.stderr)} or err(same) or err(boleto) or err(back))
+    o, c = g.charge_in('linked'); fixture(f"UPDATE public.orders SET subtotal = 10 WHERE id = '{o}';")
+    fixture(f"INSERT INTO public.order_items(order_id, product_id, product_price, quantity, subtotal) VALUES('{o}', gen_random_uuid(), 5, 2, 10);")
+    pr = merchant(f"SELECT public.update_manual_order('{o}', '{{\"total_amount\":10,\"subtotal\":10,\"payment_method\":\"cartao_credito\",\"notes\":\"nao salva\",\"customer_name\":\"Synthetic buyer\"}}'::jsonb, '{payload(o)}'::jsonb);", uid=STORE)
+    record(pr.returncode != 0 and LOCK in pr.stderr and 'boleto Asaas' in pr.stderr and order_state(o, "payment_method, coalesce(notes, '-')") == 'pix|-' and moves(o) == '0',
+           'I09 the panel edit that only changes the payment method of an order with an active boleto is refused as a whole (nothing saved, message shown by the panel)', err(pr))
+    g1, g2, ck = g.gate(o), g.gate(o, 'infinitepay'), g.claim(o)
+    record(all(x.get('state') not in ('clear', 'ready') and x.get('charge') is not True for x in (g1, g2, ck)) and g.attempts(o) == '0' and g.charges(o) == '1',
+           'I10 the 0103 exclusivity is unchanged on that order: legacy boleto, InfinitePay and checkout claims are still refused, no attempt recorded', (g1, g2, ck))
+    for label, state, extra in (('provider refusal proven', 'reserved', None), ('charge cancelled', 'linked', "status = 'cancelled', cancelled_at = now()"), ('charge fully refunded', 'refunded', None)):
+        o, c = g.charge_in(state)
+        if label.startswith('provider'):
+            a = js(i.authorize(c)); i.claim(c, a['authorizationId']); assert i.rejected(c)['state'] == 'provider_rejected'
+        if extra: fixture(f"UPDATE {T} SET {extra} WHERE id = '{c}';")
+        pr = run(PG, f"UPDATE public.orders SET payment_method = 'dinheiro' WHERE id = '{o}';")
+        record(pr.returncode == 0 and order_state(o, 'payment_method') == 'dinheiro' and g.gate(o).get('state') != 'clear',
+               f'I11 {label}: the payment method can be changed again, as the other terms; the order still does not go back to the legacy gateways (release is Phase 6.4.4)', err(pr) or g.gate(o))
+    plain = shop_order(method='pix')
+    pr = merchant(f"UPDATE public.orders SET payment_method = 'whatsapp', payment_status = 'aguardando_combinar' WHERE id = '{plain}'; UPDATE public.orders SET payment_method = 'dinheiro' WHERE id = '{plain}';")
+    record(pr.returncode == 0 and order_state(plain, 'payment_method, payment_status') == 'dinheiro|aguardando_combinar',
+           'I12 an order without Asaas charge changes payment method and goes to "to be arranged" exactly as before', err(pr))
+
+    # ---------------- W. Financial webhook scope (which Sandbox subaccounts may have charge notifications received) ----------------
+    scope = lambda store=None, hash_=None: call(f"SELECT public.resolve_asaas_financial_webhook_scope({'NULL' if store is None else chr(39) + store + chr(39)}, {'NULL' if hash_ is None else chr(39) + hash_ + chr(39)});")
+    hh = su(f"SELECT webhook_token_hash FROM public.store_asaas_accounts WHERE id = '{ACC}';")
+    a, b = scope(store=STORE), scope(hash_=hh)
+    record(a == b and a.get('state') == 'allowed' and a['storeId'] == STORE and a['environment'] == 'sandbox' and a['asaasAccountId'] == '111ce0e7-8dd0-4348-97bd-4b25add64fb0' and a['webhookTokenHash'] == hh,
+           'W01 homologation store: recognised by store and by token hash, bound to its own subaccount, Sandbox', (a, b))
+    a, b, n = scope(store=SHOP), scope(hash_='4' * 64), scope(store=OTHER)
+    record(a == b == n == {'state': 'forbidden'}, 'W02 commercial store with an approved subaccount but without the Master authorization, and a store without subaccount: refused, nothing disclosed', (a, b, n))
+    bad = [scope(), scope(store=STORE, hash_=hh), scope(hash_='4' * 63), scope(hash_='4' * 63 + 'G'), scope(hash_='A' * 64), scope(hash_='4' * 65), scope(hash_='0' * 64)]
+    record(all(x == {'state': 'forbidden'} for x in bad), 'W03 no identifier, both identifiers, malformed hash and unknown token: refused', bad)
+    denied = [merchant(f"SELECT public.resolve_asaas_financial_webhook_scope('{STORE}', NULL);"), run('authenticator', f"SET ROLE anon; SELECT public.resolve_asaas_financial_webhook_scope('{STORE}', NULL);"),
+              h.adm(f"SELECT public.resolve_asaas_financial_webhook_scope('{STORE}', NULL);")]
+    record(all(x.returncode != 0 and 'permission denied' in x.stderr for x in denied), 'W04 visitors, merchants and the Master session cannot ask the scope: backend only', [err(x) for x in denied])
+    fixture(f"UPDATE public.store_asaas_accounts SET asaas_account_id = 'acc-swapped' WHERE id = '{ACC}';"); a = scope(store=STORE)
+    fixture(f"UPDATE public.store_asaas_accounts SET asaas_account_id = '111ce0e7-8dd0-4348-97bd-4b25add64fb0' WHERE id = '{ACC}';")
+    fixture(f"UPDATE public.store_asaas_accounts SET environment = 'production' WHERE id = '{SHOP_ACC}';"); fixture(f"UPDATE public.asaas_baas_ui_access SET charge_issue_enabled = true WHERE store_id = '{SHOP}';")
+    b = (scope(store=SHOP), scope(hash_='4' * 64), su(f"SELECT count(*) FROM public.asaas_baas_ui_access WHERE store_id = '{SHOP}' AND charge_issue_enabled;"))
+    fixture(f"UPDATE public.asaas_baas_ui_access SET charge_issue_enabled = false WHERE store_id = '{SHOP}';"); fixture(f"UPDATE public.store_asaas_accounts SET environment = 'sandbox' WHERE id = '{SHOP_ACC}';")
+    record(a == {'state': 'forbidden'} and b[0] == b[1] == {'state': 'forbidden'} and scope(store=STORE).get('state') == 'allowed',
+           'W05 the homologation store with any other subaccount is refused, and a Production subaccount is never recognised, authorized or not', (a, b))
+
     # ---------------- M. Merchant issuing scope ----------------
     so = shop_order(); view = merchant(f"SELECT public.get_my_asaas_order_charge('{so}');")
     record(view.returncode == 0 and json.loads(h.last(view)) == {'available': False}, 'M01 without the individual authorization the panel reading answers "not available" and nothing else', h.last(view))
@@ -319,6 +375,9 @@ def main():
     pr = h.adm(f"SELECT public.admin_set_asaas_merchant_charge_issue('{SHOP}', true);")
     record(bad.returncode != 0 and pr.returncode == 0 and su(f"SELECT charge_issue_enabled FROM public.asaas_baas_ui_access WHERE store_id = '{SHOP}';") == 't',
            'M04 only the Master grants the individual authorization (a merchant cannot grant it to himself)', err(pr) or err(bad))
+    a, b, n = scope(store=SHOP), scope(hash_='4' * 64), scope(store=STORE)
+    record(a == b and a == {'state': 'allowed', 'storeId': SHOP, 'environment': 'sandbox', 'asaasAccountId': 'acc-synthetic-shop', 'webhookTokenHash': '4' * 64} and n['storeId'] == STORE,
+           'W06 after the individual authorization the commercial subaccount is recognised by store and by token, each store with its own subaccount', (a, b))
     v = json.loads(h.last(merchant(f"SELECT public.get_my_asaas_order_charge('{so}');")))
     record(v.get('available') and v.get('canIssue') and v['eligibility'] == 'eligible' and v['buyer'] == {'documentRequired': False} and v['order']['total'] == '25.00' and v['charge'] is None,
            'M05 authorized owner: the reading shows an eligible order, amount from the order, buyer document already on file', v)
@@ -385,6 +444,15 @@ def main():
     off = h.adm(f"SELECT public.admin_set_asaas_merchant_charge_issue('{SHOP}', false);"); pr = svc(res_q(shop_order()))
     v = json.loads(h.last(merchant(f"SELECT public.get_my_asaas_order_charge('{so}');")))
     record(off.returncode == 0 and pr.returncode != 0 and 'ASAAS_CUSTOMER_FORBIDDEN' in pr.stderr and v == {'available': False}, 'M14 withdrawing the individual authorization closes the scope and the panel reading immediately', err(pr))
+    a = scope(hash_='4' * 64); sent = su(f"SELECT count(*) FROM {T} WHERE store_id = '{SHOP}' AND reservation_state IN ('sending','unknown','linked');")
+    h.adm(f"SELECT public.admin_set_asaas_homologation_ui_access('{OTHER}', true, NULL);")
+    fixture(f"""INSERT INTO public.store_asaas_accounts(id, store_id, environment, status, asaas_account_id, wallet_id, encrypted_api_key, api_key_fingerprint, webhook_token_hash,
+        commercial_status, bank_account_status, document_status, general_approval_status)
+      VALUES('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbb55','{OTHER}','sandbox','active','acc-synthetic-other','wallet-other','enc-other','sha256:{'5'*64}','{'5'*64}','APPROVED','APPROVED','APPROVED','APPROVED');""")
+    h.adm(f"SELECT public.admin_set_asaas_merchant_charge_issue('{OTHER}', true);"); on = scope(hash_='5' * 64)
+    h.adm(f"SELECT public.admin_set_asaas_merchant_charge_issue('{OTHER}', false);"); off2 = scope(hash_='5' * 64)
+    record(int(sent) > 0 and a.get('state') == 'allowed' and a.get('storeId') == SHOP and on.get('storeId') == OTHER and off2 == {'state': 'forbidden'},
+           'W07 authorization withdrawn: a store that already sent a boleto keeps having its payment notifications received; a store that never issued is closed again', (sent, a, on, off2))
 
     # ---------------- R. Reversal ----------------
     h.adm(f"SELECT public.admin_set_asaas_merchant_charge_issue('{SHOP}', true);")
@@ -398,7 +466,7 @@ def main():
     keep = su(f"SELECT md5(string_agg(c::text, ',' ORDER BY id)) FROM {T} c;") + su("SELECT md5(string_agg(o::text, ',' ORDER BY id)) FROM public.orders o;")
     pr = h.runtext(PG, rb)
     live = dict(l.split(':') for l in md5s().split(','))
-    record(pr.returncode == 0 and live == expected and su("SELECT to_regprocedure('public._sync_order_from_asaas_charge()') IS NULL;") == 't'
+    record(pr.returncode == 0 and live == expected and su("SELECT to_regprocedure('public._sync_order_from_asaas_charge()') IS NULL AND to_regprocedure('public.resolve_asaas_financial_webhook_scope(uuid,text)') IS NULL;") == 't'
            and keep == su(f"SELECT md5(string_agg(c::text, ',' ORDER BY id)) FROM {T} c;") + su("SELECT md5(string_agg(o::text, ',' ORDER BY id)) FROM public.orders o;"),
            'R03 the reversal then restores the seven homologated bodies and removes triggers and new functions, keeping every charge, order and synchronization record', err(pr) or live)
 

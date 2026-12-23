@@ -8,8 +8,10 @@
 --   - alguma loja autorizada a emitir (a autorizacao precisa ser desligada antes);
 --   - confirmacao de lojista ainda valida e nao consumida;
 --   - cobranca de lojista em envio ou inconclusiva (so o caminho generalizado consegue reconcilia-la).
--- Depois da reversao os pedidos com boleto Asaas voltam a aceitar edicao e cancelamento, e pagamentos confirmados
--- deixam de aprovar o pedido: avaliar antes de executar.
+-- Depois da reversao os pedidos com boleto Asaas voltam a aceitar edicao, troca da forma de pagamento e cancelamento,
+-- e pagamentos confirmados deixam de aprovar o pedido: avaliar antes de executar.
+-- Ordem obrigatoria: antes desta reversao, a funcao asaas-webhook tem de voltar a versao anterior (ela depende de
+-- resolve_asaas_financial_webhook_scope; sem essa funcao, a versao generalizada recusa todas as notificacoes de cobranca).
 -- ============================================================================
 DO $$
 BEGIN
@@ -679,6 +681,7 @@ BEGIN
   PERFORM public.insert_order_items_secure(p_order_id, v_items);
 END $function$;
 
+DROP FUNCTION public.resolve_asaas_financial_webhook_scope(uuid, text);
 DROP FUNCTION public.get_my_asaas_order_charge(uuid);
 DROP FUNCTION public.admin_set_asaas_merchant_charge_issue(uuid, boolean);
 DROP FUNCTION public.admin_list_asaas_order_sync_reviews();

@@ -4,7 +4,7 @@ SELECT 'P01 as sete funcoes a substituir tem o corpo homologado' AS id, (
      AND p.proname IN ('_apply_asaas_financial_event','_settle_asaas_financial_event_by_snapshot','apply_asaas_charge_provider_snapshot','_lock_asaas_customer_scope','claim_asaas_charge_send','claim_asaas_customer_send','replace_manual_order_items'))
   = '8844429e2ed62cc084e716d977ef1865,67dd7f3a1c627cb4f309139b20bda341,b1f35d0e763e31393479381bd876688d,e3b85e33840229fddaf912da4aa1d320,3bf2cf574b6d71664ec8ae8a5d88c1b1,667fc3d3cba4621e4aa6468b4c8cae5e,1ddf642322575fbed85427d2aca29f60') AS ok;
 SELECT 'P02 a migration 0103 esta aplicada' AS id, (to_regprocedure('public.claim_order_legacy_gateway_issue(uuid,uuid,text,text)') IS NOT NULL) AS ok;
-SELECT 'P03 a migration 0104 ainda nao foi aplicada' AS id, (to_regprocedure('public._sync_order_from_asaas_charge()') IS NULL
+SELECT 'P03 a migration 0104 ainda nao foi aplicada' AS id, (to_regprocedure('public._sync_order_from_asaas_charge()') IS NULL AND to_regprocedure('public.resolve_asaas_financial_webhook_scope(uuid,text)') IS NULL
   AND NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND column_name IN ('order_sync_status', 'charge_issue_enabled'))) AS ok;
 SELECT 'P04 nenhum gatilho com os nomes novos' AS id, (NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname IN ('zz_asaas_charge_order_sync','a0_asaas_order_charge_guard','a0_asaas_order_item_charge_guard'))) AS ok;
 SELECT 'P05 a assertiva de executor financeiro tem o corpo homologado' AS id, (EXISTS (SELECT 1 FROM pg_proc p WHERE p.oid = to_regprocedure('public._assert_asaas_financial_executor()') AND md5(p.prosrc) = 'a2247a174d50bbc1588bf4f79d6f582a' AND NOT p.prosecdef)) AS ok;
