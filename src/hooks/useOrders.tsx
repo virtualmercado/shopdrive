@@ -167,7 +167,7 @@ export const useUpdateOrderStatus = () => {
       const msg = String(err?.message || "");
       toast({
         title: "Erro",
-        description: msg.includes("cancelado") ? msg : "Não foi possível atualizar o status do pedido.",
+        description: msg.includes("cancelado") || msg.includes("boleto Asaas") ? msg : "Não foi possível atualizar o status do pedido.",
         variant: "destructive",
       });
     },

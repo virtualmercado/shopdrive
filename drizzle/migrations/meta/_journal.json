@@ -729,6 +729,13 @@
       "when": 1797823011107,
       "tag": "0103_asaas_phase641_gateway_exclusivity",
       "breakpoints": true
+    },
+    {
+      "idx": 104,
+      "version": "7",
+      "when": 1797992992378,
+      "tag": "0104_asaas_phase642_643_order_sync_merchant_scope",
+      "breakpoints": true
     }
   ]
 }

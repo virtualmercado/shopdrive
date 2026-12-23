@@ -6,6 +6,7 @@ import { format } from "date-fns";
 import { ptBR } from "date-fns/locale";
 import { useEffect, useState } from "react";
 import { OrderItemSortSelect } from "@/components/orders/OrderItemSortSelect";
+import { AsaasOrderBoleto } from "@/components/orders/AsaasOrderBoleto";
 import {
   DEFAULT_ORDER_ITEM_SORT_MODE,
   isPositionedOrder,
@@ -106,6 +107,8 @@ export const OrderDetailsDialog = ({ orderId, open, onOpenChange }: OrderDetails
             </div>
 
             <Separator />
+
+            <AsaasOrderBoleto orderId={order.id} />
 
             <div className="space-y-2">
               <div className="flex justify-between text-sm">

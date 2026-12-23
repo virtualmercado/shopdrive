@@ -1,5 +1,7 @@
-// Real dependencies of the financial (PAYMENT_*) webhook path, limited to the homologation store in Sandbox.
-// Activation proposal: both switches on. Destination when authorized: supabase/functions/asaas-webhook/financialWiring.ts
+// Real dependencies of the financial (PAYMENT_*) webhook path, Sandbox only.
+// Phases 6.4.2/6.4.3 proposal: besides the homologation store, the Sandbox subaccounts the Master authorized one by one.
+// The database decides (resolve_asaas_financial_webhook_scope, migration 0104); this file only asks and binds every
+// operation to the store and subaccount it answered. Destination when authorized: supabase/functions/asaas-webhook/financialWiring.ts
 import { asaasRequest, assertAsaasPhase2Environment } from "../_shared/asaasClient.ts";
 import { decryptSubaccountApiKey } from "../_shared/asaasCrypto.ts";
 import { type FinancialWebhookDeps, recoverAsaasFinancialEvents } from "./financialWebhook.ts";
@@ -8,7 +10,7 @@ import { type FinancialWebhookDeps, recoverAsaasFinancialEvents } from "./financ
 export const FINANCIAL_WEBHOOK_EXECUTION_ENABLED = true;
 /** Official GETs (payment and refund list) with the subaccount credential. While false, no provider call exists. */
 export const FINANCIAL_OFFICIAL_READS_ENABLED = true;
-/** ShopDrive — Homologação Asaas: the only store and Sandbox subaccount the financial path accepts. */
+/** ShopDrive — Homologação Asaas: this store is accepted only with its own Sandbox subaccount, and that subaccount only for this store. */
 export const FINANCIAL_HOMOLOGATION_STORE = "323c7e89-7d28-492f-b3bc-be9f7f014bf0";
 /** Provider id of that subaccount (store_asaas_accounts.asaas_account_id), never the id of its local row. */
 export const FINANCIAL_HOMOLOGATION_ACCOUNT = "111ce0e7-8dd0-4348-97bd-4b25add64fb0";
@@ -30,6 +32,11 @@ export interface FinancialClient {
 }
 
 type Outcome = Record<string, unknown> | null;
+/** The financial path plus the question the recovery handlers ask before acting for a store. */
+export type ScopedFinancialWebhookDeps = FinancialWebhookDeps & { storeAllowed: (storeId: string) => Promise<boolean> };
+interface FinancialScope { storeId: string; asaasAccountId: string; webhookTokenHash: string | null }
+const STORE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const TOKEN_HASH = /^[0-9a-f]{64}$/;
 // Opaque provider id: prefix, then 6 to 64 letters, digits or underscores (same rule as migration 0102). No segment is read.
 const PAYMENT_ID = /^pay_[A-Za-z0-9_]{6,64}$/;
 const DEFAULT_GATES: FinancialGates = Object.freeze({
@@ -46,7 +53,7 @@ export function createFinancialWebhookDeps(
   env: (name: string) => string | undefined,
   fetchImpl: typeof fetch,
   gates: FinancialGates = DEFAULT_GATES,
-): FinancialWebhookDeps | null {
+): ScopedFinancialWebhookDeps | null {
   if (gates.enabled !== true) return null;
   try {
     assertAsaasPhase2Environment(env("ASAAS_ENVIRONMENT")?.trim());
@@ -54,21 +61,45 @@ export function createFinancialWebhookDeps(
     return null;
   }
 
-  const scoped = (storeId: string) => {
-    if (storeId !== FINANCIAL_HOMOLOGATION_STORE) throw new Error("ASAAS_FINANCIAL_STORE_NOT_ALLOWED");
-  };
   const call = async (name: string, args: Record<string, unknown>): Promise<Outcome> => {
     const { data, error } = await client.rpc(name, args);
     if (error) throw new Error("ASAAS_FINANCIAL_RPC_FAILED");
     return data && typeof data === "object" && !Array.isArray(data) ? data as Record<string, unknown> : null;
   };
-  /** One official GET with the subaccount credential, which never leaves this function. */
+  // Scopes the database allowed during this request. Refusals are never remembered.
+  const allowed = new Map<string, FinancialScope>();
+  /**
+   * Asks the database whether a Sandbox subaccount may have charge events handled, by store or by webhook token hash.
+   * Anything but a complete "allowed" answer for Sandbox is a refusal. The homologation pair is checked here as well.
+   */
+  const resolveScope = async (by: { storeId: string } | { hash: string }): Promise<FinancialScope | null> => {
+    const storeId = "storeId" in by ? by.storeId : null;
+    const hash = "hash" in by ? by.hash : null;
+    if ((storeId !== null && !STORE_ID.test(storeId)) || (hash !== null && !TOKEN_HASH.test(hash))) return null;
+    const answer = await call("resolve_asaas_financial_webhook_scope", { p_store_id: storeId, p_webhook_token_hash: hash });
+    if (answer?.state !== "allowed" || answer.environment !== "sandbox" || typeof answer.storeId !== "string" || !STORE_ID.test(answer.storeId)
+      || typeof answer.asaasAccountId !== "string" || answer.asaasAccountId.length === 0) return null;
+    if ((answer.storeId === FINANCIAL_HOMOLOGATION_STORE) !== (answer.asaasAccountId === FINANCIAL_HOMOLOGATION_ACCOUNT)) return null;
+    const tokenHash = typeof answer.webhookTokenHash === "string" ? answer.webhookTokenHash : null;
+    if (storeId !== null && answer.storeId !== storeId) return null;
+    if (hash !== null && tokenHash !== hash) return null;
+    const scope = { storeId: answer.storeId, asaasAccountId: answer.asaasAccountId, webhookTokenHash: tokenHash };
+    allowed.set(scope.storeId, scope);
+    return scope;
+  };
+  /** The scope of a store, or a refusal before any database function or provider call is made for it. */
+  const scoped = async (storeId: string): Promise<FinancialScope> => {
+    const scope = allowed.get(storeId) ?? await resolveScope({ storeId });
+    if (!scope) throw new Error("ASAAS_FINANCIAL_STORE_NOT_ALLOWED");
+    return scope;
+  };
+  /** One official GET with the credential of that store's own subaccount, which never leaves this function. */
   const officialGet = async (storeId: string, path: string): Promise<Record<string, unknown>> => {
-    scoped(storeId);
+    const scope = await scoped(storeId);
     const { data, error } = await client.from("store_asaas_accounts")
       .select("id,store_id,asaas_account_id,encrypted_api_key,creation_attempt_token")
       .eq("store_id", storeId).eq("environment", "sandbox").maybeSingle();
-    if (error || !data || data.asaas_account_id !== FINANCIAL_HOMOLOGATION_ACCOUNT || data.store_id !== FINANCIAL_HOMOLOGATION_STORE
+    if (error || !data || data.asaas_account_id !== scope.asaasAccountId || data.store_id !== scope.storeId
       || typeof data.encrypted_api_key !== "string" || data.creation_attempt_token) {
       throw new Error("ASAAS_FINANCIAL_ACCOUNT_UNAVAILABLE");
     }
@@ -81,18 +112,15 @@ export function createFinancialWebhookDeps(
     }
   };
 
-  const deps: FinancialWebhookDeps = {
+  const deps: ScopedFinancialWebhookDeps = {
+    storeAllowed: async (storeId) => (await resolveScope({ storeId })) !== null,
     findAccountByTokenHash: async (hash) => {
-      const { data, error } = await client.from("store_asaas_accounts")
-        .select("store_id,asaas_account_id,webhook_token_hash")
-        .eq("environment", "sandbox").eq("webhook_token_hash", hash).maybeSingle();
-      if (error) throw new Error("ASAAS_FINANCIAL_LOOKUP_FAILED");
-      if (!data || data.asaas_account_id !== FINANCIAL_HOMOLOGATION_ACCOUNT || data.store_id !== FINANCIAL_HOMOLOGATION_STORE
-        || typeof data.webhook_token_hash !== "string") return null;
-      return { storeId: data.store_id, webhookTokenHash: data.webhook_token_hash };
+      const scope = await resolveScope({ hash });
+      if (!scope || scope.webhookTokenHash === null) return null;
+      return { storeId: scope.storeId, webhookTokenHash: scope.webhookTokenHash };
     },
-    record: (input) => {
-      scoped(input.storeId);
+    record: async (input) => {
+      await scoped(input.storeId);
       return call("record_asaas_financial_webhook_event", {
         p_store_id: input.storeId,
         p_webhook_token_hash: input.webhookTokenHash,
@@ -105,12 +133,12 @@ export function createFinancialWebhookDeps(
         p_event_created_at: input.event.eventCreatedAt,
       });
     },
-    process: (storeId, eventRowId) => {
-      scoped(storeId);
+    process: async (storeId, eventRowId) => {
+      await scoped(storeId);
       return call("process_asaas_financial_webhook_event", { p_store_id: storeId, p_event_row_id: eventRowId });
     },
-    recover: (storeId, options) => {
-      scoped(storeId);
+    recover: async (storeId, options) => {
+      await scoped(storeId);
       return call("recover_asaas_financial_webhook_events", {
         p_store_id: storeId,
         p_limit: options?.limit ?? 25,
@@ -120,15 +148,18 @@ export function createFinancialWebhookDeps(
     },
     listRecoveryStores: async (limit) => {
       const listed = await call("list_asaas_financial_recovery_stores", { p_limit: limit });
-      const stores = Array.isArray(listed?.stores) ? listed.stores.filter((id) => id === FINANCIAL_HOMOLOGATION_STORE) : [];
+      const listedStores = Array.isArray(listed?.stores) ? listed.stores.filter((id): id is string => typeof id === "string") : [];
+      const stores: string[] = [];
+      // A store the database no longer allows is left out; its events stay stored.
+      for (const id of listedStores) if (await resolveScope({ storeId: id }).catch(() => null)) stores.push(id);
       return { state: "listed", stores };
     },
-    beginReconciliation: (storeId, paymentId) => {
-      scoped(storeId);
+    beginReconciliation: async (storeId, paymentId) => {
+      await scoped(storeId);
       return call("begin_asaas_charge_reconciliation", { p_store_id: storeId, p_payment_id: paymentId });
     },
-    applySnapshot: (storeId, paymentId, snapshot, revision) => {
-      scoped(storeId);
+    applySnapshot: async (storeId, paymentId, snapshot, revision) => {
+      await scoped(storeId);
       return call("apply_asaas_charge_provider_snapshot", {
         p_store_id: storeId, p_payment_id: paymentId, p_snapshot: snapshot, p_expected_revision: revision,
       });
@@ -137,11 +168,11 @@ export function createFinancialWebhookDeps(
 
   // Without these two, reconciliation answers "unavailable" before asking the database for a revision.
   if (gates.officialReads === true) {
-    deps.fetchOfficialPayment = (storeId, paymentId) => {
+    deps.fetchOfficialPayment = async (storeId, paymentId) => {
       if (!PAYMENT_ID.test(paymentId)) throw new Error("ASAAS_FINANCIAL_INVALID_PAYMENT");
       return officialGet(storeId, `/payments/${paymentId}`);
     };
-    deps.fetchOfficialRefunds = (storeId, paymentId, offset, limit) => {
+    deps.fetchOfficialRefunds = async (storeId, paymentId, offset, limit) => {
       if (!PAYMENT_ID.test(paymentId) || !Number.isInteger(offset) || offset < 0 || offset > 100_000
         || !Number.isInteger(limit) || limit < 1 || limit > 100) throw new Error("ASAAS_FINANCIAL_INVALID_PAYMENT");
       return officialGet(storeId, `/payments/${paymentId}/refunds?offset=${offset}&limit=${limit}`);
@@ -156,14 +187,15 @@ export function createFinancialWebhookDeps(
  */
 export async function handleFinancialRecoveryJob(
   req: Request,
-  deps: { verifyJobToken: (job: string, token: string) => Promise<boolean>; financial: FinancialWebhookDeps | null },
+  deps: { verifyJobToken: (job: string, token: string) => Promise<boolean>; financial: ScopedFinancialWebhookDeps | null },
 ): Promise<{ status: number; body: Record<string, unknown> }> {
   if (req.method !== "POST") return { status: 405, body: { error: "method_not_allowed" } };
   const token = req.headers.get("x-internal-job-token") ?? "";
   const allowed = token.length > 0 && await deps.verifyJobToken(FINANCIAL_RECOVERY_JOB, token).catch(() => false);
   if (allowed !== true) return { status: 401, body: { error: "not_authenticated" } };
   if (!deps.financial) return { status: 503, body: { error: "financial_processing_unavailable" } };
-  const summary = await recoverAsaasFinancialEvents(deps.financial, { storeId: FINANCIAL_HOMOLOGATION_STORE });
+  // Every store with due events that the database still allows (bounded by the recovery itself).
+  const summary = await recoverAsaasFinancialEvents(deps.financial);
   return { status: 200, body: { ...summary } };
 }
 
@@ -172,14 +204,14 @@ const RECOVERY_FIELDS = new Set(["action", "storeId", "environment", "ignoreSche
 
 /**
  * Manual recovery of stored financial events: one run, asked for by a signed-in platform administrator,
- * for the homologation store in Sandbox only. Returns counters, never event contents. Nothing schedules it.
+ * for one store the database allows, in Sandbox only. Returns counters, never event contents. Nothing schedules it.
  */
 export async function handleManualFinancialRecovery(
   req: Request,
   deps: {
     getUserId: (bearer: string) => Promise<string | null>;
     isAdmin: (actor: string) => Promise<boolean>;
-    financial: FinancialWebhookDeps | null;
+    financial: ScopedFinancialWebhookDeps | null;
   },
 ): Promise<{ status: number; body: Record<string, unknown> }> {
   const refuse = (status: number, code: string) => ({ status, body: { ok: false, error: code } });
@@ -207,14 +239,14 @@ export async function handleManualFinancialRecovery(
   if (parsed.environment !== "sandbox") {
     return refuse(parsed.environment === "production" ? 403 : 400, parsed.environment === "production" ? "ASAAS_PRODUCTION_BLOCKED" : "ASAAS_INVALID_ENVIRONMENT");
   }
-  if (parsed.storeId !== FINANCIAL_HOMOLOGATION_STORE) return refuse(403, "forbidden");
+  const storeId = parsed.storeId;
+  if (typeof storeId !== "string" || !UUID.test(storeId)) return refuse(403, "forbidden");
   if (parsed.ignoreSchedule !== undefined && typeof parsed.ignoreSchedule !== "boolean") return refuse(400, "invalid_input");
-  if (!deps.financial) return refuse(503, "financial_processing_unavailable");
+  if (!deps.financial) return refuse(storeId === FINANCIAL_HOMOLOGATION_STORE ? 503 : 403, storeId === FINANCIAL_HOMOLOGATION_STORE ? "financial_processing_unavailable" : "forbidden");
   try {
-    const summary = await recoverAsaasFinancialEvents(deps.financial, {
-      storeId: FINANCIAL_HOMOLOGATION_STORE, ignoreSchedule: parsed.ignoreSchedule === true,
-    });
-    return { status: 200, body: { ok: true, state: "recovered", environment: "sandbox", storeId: FINANCIAL_HOMOLOGATION_STORE, ...summary } };
+    if (!(await deps.financial.storeAllowed(storeId))) return refuse(403, "forbidden");
+    const summary = await recoverAsaasFinancialEvents(deps.financial, { storeId, ignoreSchedule: parsed.ignoreSchedule === true });
+    return { status: 200, body: { ok: true, state: "recovered", environment: "sandbox", storeId, ...summary } };
   } catch {
     return refuse(503, "processing_unavailable");
   }

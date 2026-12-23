@@ -272,6 +272,7 @@ export type Database = {
       }
       asaas_baas_ui_access: {
         Row: {
+          charge_issue_enabled: boolean
           enabled: boolean
           notes: string | null
           store_id: string
@@ -280,6 +281,7 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
+          charge_issue_enabled?: boolean
           enabled?: boolean
           notes?: string | null
           store_id: string
@@ -287,6 +289,7 @@ export type Database = {
           updated_by?: string | null
         }
         Update: {
+          charge_issue_enabled?: boolean
           enabled?: boolean
           notes?: string | null
           store_id?: string
@@ -7310,6 +7313,9 @@ export type Database = {
           lease_expires_at: string | null
           net_value: number | null
           order_id: string
+          order_sync_code: string | null
+          order_sync_status: string | null
+          order_synced_at: string | null
           original_due_date: string
           original_value: number
           paid_value: number | null
@@ -7357,6 +7363,9 @@ export type Database = {
           lease_expires_at?: string | null
           net_value?: number | null
           order_id: string
+          order_sync_code?: string | null
+          order_sync_status?: string | null
+          order_synced_at?: string | null
           original_due_date: string
           original_value: number
           paid_value?: number | null
@@ -7403,6 +7412,9 @@ export type Database = {
           lease_expires_at?: string | null
           net_value?: number | null
           order_id?: string
+          order_sync_code?: string | null
+          order_sync_status?: string | null
+          order_synced_at?: string | null
           original_due_date?: string
           original_value?: number
           paid_value?: number | null
@@ -9962,7 +9974,19 @@ export type Database = {
         Args: { p_event_type: string }
         Returns: string
       }
+      _asaas_merchant_charge_issue_enabled: {
+        Args: { p_store_id: string }
+        Returns: boolean
+      }
       _asaas_money: { Args: { p_value: string }; Returns: number }
+      _asaas_order_binding_charge: {
+        Args: { p_order_id: string }
+        Returns: boolean
+      }
+      _asaas_send_authorizer_allowed: {
+        Args: { p_actor: string; p_authorized_by: string; p_store_id: string }
+        Returns: boolean
+      }
       _assert_asaas_admin_executor: {
         Args: Record<PropertyKey, never>
         Returns: undefined
@@ -10124,6 +10148,10 @@ export type Database = {
           p_status: string
         }
         Returns: Json
+      }
+      _lock_asaas_charge_order: {
+        Args: { p_charge_id: string; p_payment_id: string }
+        Returns: undefined
       }
       _lock_asaas_customer_scope: {
         Args: {
@@ -10304,6 +10332,10 @@ export type Database = {
         Args: { p_brand_account_id: string; p_store_profile_id: string }
         Returns: string
       }
+      admin_list_asaas_order_sync_reviews: {
+        Args: Record<PropertyKey, never>
+        Returns: Json
+      }
       admin_list_campaign_recipients: {
         Args: {
           p_campaign_id: string
@@ -10428,6 +10460,10 @@ export type Database = {
           }
       admin_set_asaas_homologation_ui_access: {
         Args: { p_enabled: boolean; p_notes?: string; p_store_id: string }
+        Returns: Json
+      }
+      admin_set_asaas_merchant_charge_issue: {
+        Args: { p_enabled: boolean; p_store_id: string }
         Returns: Json
       }
       admin_set_current_contract_version: {
@@ -11165,6 +11201,7 @@ export type Database = {
         Args: { p_store_id?: string }
         Returns: Json
       }
+      get_my_asaas_order_charge: { Args: { p_order_id: string }; Returns: Json }
       get_my_brand_network_activation_detail: {
         Args: { p_brand_account_id?: string; p_store_key: string }
         Returns: Json
@@ -11340,6 +11377,46 @@ export type Database = {
       mark_marca_recurrence_cancellation_sent: {
         Args: { p_subscription_id: string; p_token: string }
         Returns: undefined
+      }
+      merchant_associate_asaas_order_payer: {
+        Args: {
+          p_account_id: string
+          p_actor: string
+          p_customer_id: string
+          p_environment: string
+          p_order_id: string
+          p_store_id: string
+        }
+        Returns: Json
+      }
+      merchant_authorize_asaas_charge_send: {
+        Args: {
+          p_account_id: string
+          p_actor: string
+          p_attempt_token: string
+          p_charge_id: string
+          p_environment: string
+          p_expires_at: string
+          p_external_reference: string
+          p_payload_hash: string
+          p_store_id: string
+        }
+        Returns: Json
+      }
+      merchant_authorize_asaas_customer_send: {
+        Args: {
+          p_account_id: string
+          p_actor: string
+          p_attempt_token: string
+          p_customer_id: string
+          p_document: string
+          p_environment: string
+          p_expires_at: string
+          p_external_reference: string
+          p_payload_hash: string
+          p_store_id: string
+        }
+        Returns: Json
       }
       merchant_reply_support_ticket: {
         Args: { _message: string; _ticket_id: string }
@@ -11651,6 +11728,10 @@ export type Database = {
           p_variant_id: string
         }
         Returns: Record<string, unknown>
+      }
+      resolve_asaas_financial_webhook_scope: {
+        Args: { p_store_id: string; p_webhook_token_hash: string }
+        Returns: Json
       }
       resolve_campaign_marketing_email: {
         Args: { p_account: string; p_commercial: string }
