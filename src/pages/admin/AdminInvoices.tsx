@@ -49,7 +49,7 @@ const AdminInvoices = () => {
   const [currentPage, setCurrentPage] = useState(1);
   useEffect(() => { setCurrentPage(1); }, [statusFilter, searchTerm]);
 
-  const { data, isLoading, isFetching, refetch } = useQuery({
+  const { data, isLoading, isFetching, isError, refetch } = useQuery({
     queryKey: ['admin-invoices', statusFilter, searchTerm, currentPage],
     placeholderData: keepPreviousData,
     queryFn: async () => {
@@ -57,69 +57,18 @@ const AdminInvoices = () => {
       const monthStart = format(startOfMonth(today), 'yyyy-MM-dd');
       const monthEnd = format(endOfMonth(today), 'yyyy-MM-dd');
 
-      // Get invoices with subscriber info
-      let query = supabase
-        .from('invoices')
-        .select(`
-          *,
-          profiles:subscriber_id (store_name, email)
-        `, { count: 'exact' })
-        .order('created_at', { ascending: false })
-        .order('id', { ascending: false });
-
-      if (statusFilter !== 'all') {
-        query = query.eq('status', statusFilter);
-      }
-
-      const { from, to } = getPageRange(currentPage);
-      const { data: invoices, error, count: totalInvoices } = await query.range(from, to);
-      if (error) throw error;
-
-      // Calculate totals — use paid_at for "received this month" and due_date for MRR
-      const { data: monthlyPaid } = await supabase
-        .from('invoices')
-        .select('amount')
-        .eq('status', 'paid')
-        .gte('paid_at', monthStart)
-        .lte('paid_at', monthEnd);
-
-      const { data: monthlyMRR } = await supabase
-        .from('invoices')
-        .select('amount')
-        .eq('status', 'paid')
-        .gte('created_at', monthStart)
-        .lte('created_at', monthEnd);
-
-      const { count: paidCount } = await supabase
-        .from('invoices')
-        .select('*', { count: 'exact', head: true })
-        .eq('status', 'paid')
-        .gte('paid_at', monthStart)
-        .lte('paid_at', monthEnd);
-
-      const { count: overdueCount } = await supabase
-        .from('invoices')
-        .select('*', { count: 'exact', head: true })
-        .eq('status', 'overdue');
-
-      const { count: pendingCount } = await supabase
-        .from('invoices')
-        .select('*', { count: 'exact', head: true })
-        .eq('status', 'pending');
-
-      const totalMRR = monthlyMRR?.reduce((sum, inv) => sum + (inv.amount || 0), 0) || 0;
-      const totalReceived = monthlyPaid?.reduce((sum, inv) => sum + (inv.amount || 0), 0) || 0;
-
+      // One server projection keeps all five summaries, filters and rows consistent.
+      const { from } = getPageRange(currentPage);
+      const { data: result, error } = await supabase.rpc('admin_get_invoice_indicators' as any, {
+        p_status: statusFilter, p_search: searchTerm || null,
+        p_month_start: monthStart, p_month_end: monthEnd,
+        p_limit: 50, p_offset: from,
+      });
+      if (error || !result) throw error || new Error('Resumo financeiro indisponível');
       setLastUpdated(new Date());
-
-      return {
-        invoices: invoices || [],
-        totalInvoices: totalInvoices || 0,
-        totalMRR,
-        totalReceived,
-        paidCount: paidCount || 0,
-        overdueCount: overdueCount || 0,
-        pendingCount: pendingCount || 0
+      return result as unknown as {
+        invoices: any[]; totalInvoices: number; totalMRR: number; totalReceived: number;
+        paidCount: number; overdueCount: number; pendingCount: number; reconciliationCount: number;
       };
     }
   });
@@ -128,7 +77,8 @@ const AdminInvoices = () => {
     if (isRefreshing) return;
     setIsRefreshing(true);
     try {
-      await refetch();
+      const result = await refetch();
+      if (result.isError) { toast.error("Não foi possível atualizar os indicadores financeiros"); return; }
       toast.success("Dados atualizados com sucesso");
     } finally {
       setIsRefreshing(false);
@@ -148,6 +98,10 @@ const AdminInvoices = () => {
         return <Badge className="bg-green-100 text-green-800">Paga</Badge>;
       case 'overdue':
         return <Badge variant="destructive">Atrasada</Badge>;
+      case 'reconciliation':
+        return <Badge variant="outline">Reconciliação necessária</Badge>;
+      case 'cancelled':
+        return <Badge variant="secondary">Cancelada</Badge>;
       case 'pending':
         return <Badge className="bg-amber-100 text-amber-800">Pendente</Badge>;
       default:
@@ -163,8 +117,9 @@ const AdminInvoices = () => {
   const STAT_CARDS = [
     { key: 'all', label: 'Receita do Mês (MRR)', icon: DollarSign, getValue: () => formatCurrency(data?.totalMRR || 0), color: 'text-green-600' },
     { key: 'received', label: 'Recebido no Mês', icon: Wallet, getValue: () => formatCurrency(data?.totalReceived || 0), color: 'text-emerald-600' },
-    { key: 'paid', label: 'Faturas Pagas', icon: CheckCircle, getValue: () => String(data?.paidCount || 0), color: 'text-green-500' },
+    { key: 'paid', label: 'Faturas Pagas no Mês', icon: CheckCircle, getValue: () => String(data?.paidCount || 0), color: 'text-green-500' },
     { key: 'pending', label: 'Faturas Pendentes', icon: Clock, getValue: () => String(data?.pendingCount || 0), color: 'text-amber-500' },
+    { key: 'reconciliation', label: 'Reconciliação necessária', icon: Clock, getValue: () => String(data?.reconciliationCount || 0), color: 'text-muted-foreground' },
     { key: 'overdue', label: 'Faturas Atrasadas', icon: XCircle, getValue: () => String(data?.overdueCount || 0), color: 'text-red-500' },
   ];
 
@@ -182,8 +137,9 @@ const AdminInvoices = () => {
   return (
     <AdminLayout>
       <div className="space-y-6">
+        {isError && <div role="alert" className="text-destructive">Não foi possível carregar os indicadores financeiros. Tente atualizar novamente.</div>}
         {/* Stats Cards */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-4">
           {STAT_CARDS.map(({ key, label, icon: Icon, getValue, color }) => {
             const isActive = key === activeCardKey || (key === 'all' && statusFilter === 'all' && activeCardKey === 'all') || (key === 'received' && statusFilter === 'all');
             const isClickable = key !== 'all' && key !== 'received';
@@ -204,7 +160,7 @@ const AdminInvoices = () => {
                     <Skeleton className="h-8 w-24" />
                   ) : (
                     <div className={`text-2xl font-bold ${key === 'overdue' ? 'text-red-600' : key === 'all' || key === 'received' ? 'text-green-600' : ''}`}>
-                      {getValue()}
+                      {isError ? "Indisponível" : getValue()}
                     </div>
                   )}
                 </CardContent>
@@ -234,6 +190,7 @@ const AdminInvoices = () => {
                 <SelectItem value="paid">Pagas</SelectItem>
                 <SelectItem value="pending">Pendentes</SelectItem>
                 <SelectItem value="overdue">Atrasadas</SelectItem>
+                <SelectItem value="reconciliation">Reconciliação necessária</SelectItem>
               </SelectContent>
             </Select>
           </div>
@@ -288,6 +245,8 @@ const AdminInvoices = () => {
                       <TableCell><Skeleton className="h-4 w-24" /></TableCell>
                     </TableRow>
                   ))
+                ) : isError ? (
+                  <TableRow><TableCell colSpan={6} className="text-center py-8">Listagem indisponível. Atualize para tentar novamente.</TableCell></TableRow>
                 ) : data?.invoices.length === 0 ? (
                   <TableRow>
                     <TableCell colSpan={6} className="text-center py-8 text-muted-foreground">
@@ -311,14 +270,14 @@ const AdminInvoices = () => {
                       <TableCell>
                         <div className="flex items-center gap-1">
                           <Calendar className="h-3 w-3 text-muted-foreground" />
-                          {format(new Date(invoice.due_date), "dd/MM/yyyy", { locale: ptBR })}
+                          {invoice.due_date ? format(new Date(invoice.due_date), "dd/MM/yyyy HH:mm", { locale: ptBR }) : "-"}
                         </div>
                       </TableCell>
                       <TableCell className="font-medium">
                         {formatCurrency(invoice.amount)}
                       </TableCell>
                       <TableCell>
-                        {getStatusBadge(invoice.status)}
+                        {getStatusBadge(invoice.display_status)}
                       </TableCell>
                       <TableCell className="text-muted-foreground">
                         {invoice.paid_at 

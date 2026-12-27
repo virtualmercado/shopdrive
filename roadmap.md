@@ -271,3 +271,8 @@ Spec: IMPLEMENTAÇÃO ESTRUTURAL — CUSTOM DOMAINS V2 (upload 2026-10-31). Flag
 - [x] Proposta refinada (`docs/asaas-hardening-0099-migration.sql`, SHA 4d090c91…edb106), conferências externas, referência de reversão e 153 verificações em banco descartável
 - [ ] Aplicar a 0099 — aguardando aprovação expressa do SHA-256 pelo usuário
 - [ ] Correspondência entre Edge Functions implantadas e repositório — não comprovável por leitura; aguardando decisão do usuário sobre reimplantação
+
+## Correção restrita dos indicadores Master — 27/12/2026
+- [ ] Classificação centralizada de faturas e erros controlados.
+- [ ] RPC de assinantes corrigida com migration e rollback.
+- [ ] Testes direcionados, preservação financeira e validação publicada.
