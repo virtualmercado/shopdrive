@@ -736,6 +736,13 @@
       "when": 1797992992378,
       "tag": "0104_asaas_phase642_643_order_sync_merchant_scope",
       "breakpoints": true
+    },
+    {
+      "idx": 105,
+      "version": "7",
+      "when": 1798415164787,
+      "tag": "0105_master_financial_indicators_read_only",
+      "breakpoints": true
     }
   ]
 }

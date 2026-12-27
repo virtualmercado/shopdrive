@@ -1,0 +1,26 @@
+01 PASS classificação pending/True
+02 PASS classificação pending/True
+03 PASS classificação pending/False
+04 PASS classificação overdue/False
+05 PASS classificação paid/True
+06 PASS classificação cancelled/True
+07 PASS classificação expired/True
+08 PASS classificação rejected/False
+09 PASS vencimento ausente
+10 PASS past_due prevalece sobre fatura paga anterior
+11 PASS indicador pendente
+12 PASS filtro pendente idêntico
+13 PASS sem dupla contagem
+14 PASS assinatura pending
+15 PASS assinatura active
+16 PASS precedência administrativa preservada
+17 PASS fatura emitida exigível vencida
+18 PASS indicador filtro e lista iguais
+19 PASS pagas no mês
+20 PASS sem emissão comprovada: reconciliação
+21 PASS não inventa dívida
+22 PASS anon sem acesso
+23 PASS acesso autenticado preservado
+24 PASS não Master recusado
+25 PASS rollback recompõe RPC original
+25/25 PASS; dados exclusivamente sintéticos; PostgreSQL local encerrado

@@ -10324,9 +10324,29 @@ export type Database = {
         Args: { p_campaign_id: string }
         Returns: Json
       }
+      admin_get_invoice_indicators: {
+        Args: {
+          p_limit?: number
+          p_month_end?: string
+          p_month_start?: string
+          p_offset?: number
+          p_search?: string
+          p_status?: string
+        }
+        Returns: Json
+      }
       admin_grant_plan_trial: {
         Args: { p_reason?: string; p_store_id: string; p_trial_plan: string }
         Returns: Json
+      }
+      admin_invoice_indicator_status: {
+        Args: {
+          p_collectible: boolean
+          p_due: string
+          p_now: string
+          p_status: string
+        }
+        Returns: string
       }
       admin_link_brand_owned_store: {
         Args: { p_brand_account_id: string; p_store_profile_id: string }
