@@ -273,6 +273,6 @@ Spec: IMPLEMENTAÇÃO ESTRUTURAL — CUSTOM DOMAINS V2 (upload 2026-10-31). Flag
 - [ ] Correspondência entre Edge Functions implantadas e repositório — não comprovável por leitura; aguardando decisão do usuário sobre reimplantação
 
 ## Correção restrita dos indicadores Master — 27/12/2026
-- [ ] Classificação centralizada de faturas e erros controlados.
-- [ ] RPC de assinantes corrigida com migration e rollback.
-- [ ] Testes direcionados, preservação financeira e validação publicada.
+- [x] Classificação centralizada de faturas e erros controlados.
+- [x] RPC de assinantes corrigida com migration e rollback.
+- [x] Testes direcionados, preservação financeira e validação publicada.

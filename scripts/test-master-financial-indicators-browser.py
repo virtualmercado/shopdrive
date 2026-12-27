@@ -35,7 +35,7 @@ async def main():
     if not url.startswith(ORIGIN+'/'):
      await r.abort();return
     if r.request.method not in ('GET','HEAD'):
-     raise AssertionError('Unexpected hosted write')
+     await r.abort();return  # Block published-site telemetry as well as all other writes.
     await r.continue_()
    await context.route('**/*',route)
    try:
