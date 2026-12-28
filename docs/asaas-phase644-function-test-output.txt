@@ -1,0 +1,145 @@
+Asaas Fase 6.4.4 - funcao asaas-manage-charge proposta (cancelamento, estorno, acompanhamento, liberacao pelo Master) - banco e Asaas simulados, sem rede
+Comando: bash scripts/test-asaas-charge-lifecycle.sh
+
+== lifecycle: cancellation, refund, follow-up and Master release (simulated database and provider) ==
+[0m[32mCheck[0m asaas-manage-charge/lifecycle_test.ts
+[0m[38;5;245mrunning 18 tests from ./asaas-manage-charge/lifecycle_test.ts[0m
+the three switches ship as: cancellation off, refund off, Master release on ... [0m[32mok[0m [0m[38;5;245m(548µs)[0m
+closed switch: nothing is read, written or sent ... [0m[32mok[0m [0m[38;5;245m(1ms)[0m
+cancellation: official read, one DELETE, official read again, cancelled only by the official state ... [0m[32mok[0m [0m[38;5;245m(958µs)[0m
+cancellation of a boleto the provider already shows as paid: refused, no DELETE ... [0m[32mok[0m [0m[38;5;245m(528µs)[0m
+official state unavailable before the send: nothing is sent and no request is recorded ... [0m[32mok[0m [0m[38;5;245m(295µs)[0m
+inconclusive DELETE (timeout): never a second DELETE; later clicks only read; the official state concludes ... [0m[32mok[0m [0m[38;5;245m(428µs)[0m
+inconclusive DELETE that the later official read shows never happened: concluded as not applied, charge still active ... [0m[32mok[0m [0m[38;5;245m(213µs)[0m
+DELETE refused by validation (HTTP 400): refused, no retry; any other answer is inconclusive ... [0m[32mok[0m [0m[38;5;245m(473µs)[0m
+payment arriving after an inconclusive cancellation: the request ends refused and the charge shows the payment ... [0m[32mok[0m [0m[38;5;245m(195µs)[0m
+refund request of a settled boleto: one POST to the boleto refund endpoint; requested is not refunded ... [0m[32mok[0m [0m[38;5;245m(250µs)[0m
+refund follow-up by official reads: processing, then refunded only with the complete official list ... [0m[32mok[0m [0m[38;5;245m(270µs)[0m
+refund denied: only with the complete official list showing no refund in progress ... [0m[32mok[0m [0m[38;5;245m(162µs)[0m
+refund answers that are not a proven request stay inconclusive; a validation refusal ends refused ... [0m[32mok[0m [0m[38;5;245m(425µs)[0m
+refund is not requested for an unpaid or merely confirmed boleto ... [0m[32mok[0m [0m[38;5;245m(151µs)[0m
+another store, a store without subaccount and a charge that was never issued get nothing ... [0m[32mok[0m [0m[38;5;245m(119µs)[0m
+HTTP entry: only the order id is accepted; answers map to 200 or 409 ... [0m[32mok[0m [0m[38;5;245m(257µs)[0m
+refund list summary: complete only when the whole official list was read ... [0m[32mok[0m [0m[38;5;245m(76µs)[0m
+Master release: verified administrator only, Sandbox only, reason required; the database decides ... [0m[32mok[0m [0m[38;5;245m(583µs)[0m
+
+[0m[32mok[0m | 18 passed | 0 failed [0m[38;5;245m(11ms)[0m
+
+== issue paths preserved (merchant and homologation suites over the proposed folder) ==
+[0m[32mCheck[0m asaas-manage-charge/merchant_test.ts
+[0m[32mCheck[0m asaas-manage-charge/charge_test.ts
+[0m[32mCheck[0m asaas-manage-charge/operations_test.ts
+[0m[38;5;245mrunning 14 tests from ./asaas-manage-charge/merchant_test.ts[0m
+the merchant path is closed as delivered: nothing is read, written or called ... [0m[32mok[0m [0m[38;5;245m(2ms)[0m
+request validation: amount, store, payer, reference and hash are never accepted from the browser ... [0m[32mok[0m [0m[38;5;245m(444µs)[0m
+another store's order, an unknown order and a store without subaccount answer the same and touch nothing ... [0m[32mok[0m [0m[38;5;245m(159µs)[0m
+registered customer already in the payer registry: one boleto, amount from the database, line stored ... [0m[32mok[0m [0m[38;5;245m(1ms)[0m
+customer with document on file but not yet a payer: registered once, then charged ... [0m[32mok[0m [0m[38;5;245m(1ms)[0m
+missing buyer document: only the document is asked, nothing is created; invalid document refused ... [0m[32mok[0m [0m[38;5;245m(614µs)[0m
+a buyer that already exists at the provider outside the registry is never attached or duplicated ... [0m[32mok[0m [0m[38;5;245m(293µs)[0m
+inconclusive answer of the charge POST: recorded as unknown; later only reconciliation by GET, never a second POST ... [0m[32mok[0m [0m[38;5;245m(613µs)[0m
+reconcile of an inconclusive send with the provider unavailable stays inconclusive and sends nothing ... [0m[32mok[0m [0m[38;5;245m(233µs)[0m
+provider validation refusal (HTTP 400) is the only proof that nothing was created ... [0m[32mok[0m [0m[38;5;245m(313µs)[0m
+a payment with the reference already at the provider before the send: no POST, administrative review ... [0m[32mok[0m [0m[38;5;245m(273µs)[0m
+two clicks at the same time: a single POST ... [0m[32mok[0m [0m[38;5;245m(293µs)[0m
+other payment in progress, order not eligible and expired reservation ... [0m[32mok[0m [0m[38;5;245m(334µs)[0m
+payer bytes are identical to the homologated payer serialization; charge bytes carry only database terms ... [0m[32mok[0m [0m[38;5;245m(917µs)[0m
+[0m[38;5;245mrunning 11 tests from ./asaas-manage-charge/charge_test.ts[0m
+payload: exact official fields, stable bytes and hash ... [0m[32mok[0m [0m[38;5;245m(1ms)[0m
+payload: invalid terms never serialize ... [0m[32mok[0m [0m[38;5;245m(441µs)[0m
+money: exact two decimals, never rounded ... [0m[32mok[0m [0m[38;5;245m(235µs)[0m
+provider payment: reduced to link evidence, payer data dropped ... [0m[32mok[0m [0m[38;5;245m(277µs)[0m
+provider payment: missing or malformed evidence is null ... [0m[32mok[0m [0m[38;5;245m(118µs)[0m
+payment list: count only from a provably complete list ... [0m[32mok[0m [0m[38;5;245m(211µs)[0m
+bank slip: digits only, exact lengths ... [0m[32mok[0m [0m[38;5;245m(209µs)[0m
+http: method, session and administrator ... [0m[32mok[0m [0m[38;5;245m(6ms)[0m
+http: Production, other stores, unknown actions and unexpected fields never reach the operations ... [0m[32mok[0m [0m[38;5;245m(1ms)[0m
+http: closed phase answers 403 and calls nothing ... [0m[32mok[0m [0m[38;5;245m(140µs)[0m
+http: states map to 200 or 409; failures never expose details ... [0m[32mok[0m [0m[38;5;245m(466µs)[0m
+[0m[38;5;245mrunning 21 tests from ./asaas-manage-charge/operations_test.ts[0m
+closed phase: nothing is read or called ... [0m[32mok[0m [0m[38;5;245m(2ms)[0m
+scope: another Master, store, environment or a client hash are refused before any call ... [0m[32mok[0m [0m[38;5;245m(451µs)[0m
+order and reservation: fixed homologation payer, amount as exact text, token never returned ... [0m[32mok[0m [0m[38;5;245m(397µs)[0m
+authorization: server-computed hash, Master session, at most 10 minutes ... [0m[32mok[0m [0m[38;5;245m(938µs)[0m
+issue: preflight, claim, one POST of the authorized bytes, link, bank slip, events ... [0m[32mok[0m [0m[38;5;245m(1ms)[0m
+issue: without a matching unused authorization nothing reaches the provider ... [0m[32mok[0m [0m[38;5;245m(244µs)[0m
+issue: first-issue limit stops before any provider call ... [0m[32mok[0m [0m[38;5;245m(134µs)[0m
+issue: expired reservation asks for recovery; no claim, no POST ... [0m[32mok[0m [0m[38;5;245m(77µs)[0m
+issue: preflight unavailable, incomplete or already showing a payment never claims ... [0m[32mok[0m [0m[38;5;245m(605µs)[0m
+issue: a claim that is not granted never sends ... [0m[32mok[0m [0m[38;5;245m(614µs)[0m
+issue: a claim answering other terms than the ones hashed is recorded unknown, without POST ... [0m[32mok[0m [0m[38;5;245m(214µs)[0m
+issue: timeout, network, 401, 429 and 5xx are inconclusive: unknown, exactly one POST, no retry ... [0m[32mok[0m [0m[38;5;245m(910µs)[0m
+issue: only HTTP 400 is a definitive refusal ... [0m[32mok[0m [0m[38;5;245m(396µs)[0m
+issue: an unreadable response or a failed persistence is unknown, never a second POST ... [0m[32mok[0m [0m[38;5;245m(425µs)[0m
+issue: the database decides on conflicting evidence ... [0m[32mok[0m [0m[38;5;245m(183µs)[0m
+issue: bank-slip or event failures never undo the link ... [0m[32mok[0m [0m[38;5;245m(418µs)[0m
+a started send is only ever reconciled: create and reconcile never POST again ... [0m[32mok[0m [0m[38;5;245m(348µs)[0m
+reconciliation evidence: none, several, incomplete, unavailable ... [0m[32mok[0m [0m[38;5;245m(322µs)[0m
+linked and blocked charges: no send, no claim; bank slip completed on reconcile ... [0m[32mok[0m [0m[38;5;245m(213µs)[0m
+reserved charge: reconcile does nothing; recover renews through the database only ... [0m[32mok[0m [0m[38;5;245m(80µs)[0m
+status: sanitized view, no token, no provider call ... [0m[32mok[0m [0m[38;5;245m(108µs)[0m
+
+[0m[32mok[0m | 46 passed | 0 failed [0m[38;5;245m(323ms)[0m
+
+== charge webhook preserved with the sanitizers moved to the shared module ==
+[0m[32mCheck[0m asaas-webhook/financialWebhook_test.ts
+[0m[32mCheck[0m asaas-webhook/financialScope_test.ts
+[0m[38;5;245mrunning 20 tests from ./asaas-webhook/financialWebhook_test.ts[0m
+amounts are exact two-decimal text; excessive precision is rejected ... [0m[32mok[0m [0m[38;5;245m(582µs)[0m
+the stored payload keeps no personal, card or link data; embedded refunds are a summary, never a charge total ... [0m[32mok[0m [0m[38;5;245m(1ms)[0m
+refund totals: every concluded refund counts, more than 50 items included ... [0m[32mok[0m [0m[38;5;245m(672µs)[0m
+refund totals: a list that is incomplete, ambiguous or invalid never yields a total ... [0m[32mok[0m [0m[38;5;245m(214µs)[0m
+official refund pages: complete only when contiguous, finished and consistent with totalCount ... [0m[32mok[0m [0m[38;5;245m(407µs)[0m
+an absent optional amount is null; a present but invalid amount is reported, never dropped ... [0m[32mok[0m [0m[38;5;245m(179µs)[0m
+an event without a usable payment stays identifiable; one without identity is refused ... [0m[32mok[0m [0m[38;5;245m(204µs)[0m
+wrong, short or missing token is refused before anything is read or stored ... [0m[32mok[0m [0m[38;5;245m(6ms)[0m
+a lookup returning another account's hash does not authenticate ... [0m[32mok[0m [0m[38;5;245m(524µs)[0m
+store comes from the authenticated account; the body cannot choose it ... [0m[32mok[0m [0m[38;5;245m(780µs)[0m
+the event is stored before it is processed, then waiting events are recovered ... [0m[32mok[0m [0m[38;5;245m(472µs)[0m
+storage failure never answers success ... [0m[32mok[0m [0m[38;5;245m(1ms)[0m
+processing failure after storage answers success and leaves the event recoverable ... [0m[32mok[0m [0m[38;5;245m(729µs)[0m
+duplicates: finished ones are not processed again, pending ones are retried ... [0m[32mok[0m [0m[38;5;245m(1ms)[0m
+database verdicts map to answers; refusals inside the database are not success ... [0m[32mok[0m [0m[38;5;245m(1ms)[0m
+reconciliation: begin, simulated official read, apply under the revision; only when the database asks ... [0m[32mok[0m [0m[38;5;245m(2ms)[0m
+reconciliation of paid charges reads the whole simulated refund list; a partial list is sent as incomplete ... [0m[32mok[0m [0m[38;5;245m(546µs)[0m
+recovery does not depend on a new webhook: bounded stores and batches, official reads only when asked ... [0m[32mok[0m [0m[38;5;245m(319µs)[0m
+malformed bodies are refused after authentication ... [0m[32mok[0m [0m[38;5;245m(769µs)[0m
+routing: account events keep the existing handler; a charge event never reaches it, even when the financial path is unavailable ... [0m[32mok[0m [0m[38;5;245m(1ms)[0m
+[0m[38;5;245mrunning 12 tests from ./asaas-webhook/financialScope_test.ts[0m
+homologation preserved: its token is accepted and the event is stored for the homologation store ... [0m[32mok[0m [0m[38;5;245m(10ms)[0m
+authorized commercial subaccount: its own token is accepted and the event is stored for its own store only ... [0m[32mok[0m [0m[38;5;245m(1ms)[0m
+not authorized, Production-only, unknown and malformed tokens: 401, nothing stored, read or fetched ... [0m[32mok[0m [0m[38;5;245m(1ms)[0m
+scope question fails or answers incompletely: refused (fail-closed), homologation included ... [0m[32mok[0m [0m[38;5;245m(1ms)[0m
+store scope: no database function and no provider call for a store the database does not allow ... [0m[32mok[0m [0m[38;5;245m(1ms)[0m
+official reads: each store is read with its own subaccount credential, Sandbox host, GET only ... [0m[32mok[0m [0m[38;5;245m(10ms)[0m
+official reads: the subaccount row must be the one the database allowed; a swapped or unfinished row is refused ... [0m[32mok[0m [0m[38;5;245m(2ms)[0m
+authorization withdrawn: closed for a store that never issued, still received for a store with a boleto already sent ... [0m[32mok[0m [0m[38;5;245m(1ms)[0m
+Production stays blocked: any environment but exactly Sandbox closes the whole path (503, nothing asked) ... [0m[32mok[0m [0m[38;5;245m(1ms)[0m
+database contract: the scope call uses exactly the parameter names of the proposed migration 0104 ... [0m[32mok[0m [0m[38;5;245m(1ms)[0m
+manual recovery: the Master recovers an allowed store; other stores, Production and non-administrators are refused ... [0m[32mok[0m [0m[38;5;245m(1ms)[0m
+recovery job body: job token required; only stores the database allows are recovered ... [0m[32mok[0m [0m[38;5;245m(1ms)[0m
+
+[0m[32mok[0m | 32 passed | 0 failed [0m[38;5;245m(139ms)[0m
+
+== entry points type-check (never executed) ==
+[0m[32mDownload[0m https://registry.npmjs.org/@supabase%2fsupabase-js
+[0m[32mDownload[0m https://registry.npmjs.org/@opentelemetry%2fapi
+[0m[32mDownload[0m https://registry.npmjs.org/@supabase%2fauth-js
+[0m[32mDownload[0m https://registry.npmjs.org/@supabase%2ffunctions-js
+[0m[32mDownload[0m https://registry.npmjs.org/@supabase%2fpostgrest-js
+[0m[32mDownload[0m https://registry.npmjs.org/@supabase%2frealtime-js
+[0m[32mDownload[0m https://registry.npmjs.org/@supabase%2fstorage-js
+[0m[32mDownload[0m https://registry.npmjs.org/tslib
+[0m[32mDownload[0m https://registry.npmjs.org/@supabase%2fphoenix
+[0m[32mDownload[0m https://registry.npmjs.org/iceberg-js
+[0m[32mDownload[0m https://registry.npmjs.org/@supabase/supabase-js/-/supabase-js-2.121.0.tgz
+[0m[32mDownload[0m https://registry.npmjs.org/@supabase/storage-js/-/storage-js-2.121.0.tgz
+[0m[32mDownload[0m https://registry.npmjs.org/@supabase/auth-js/-/auth-js-2.121.0.tgz
+[0m[32mDownload[0m https://registry.npmjs.org/@supabase/postgrest-js/-/postgrest-js-2.121.0.tgz
+[0m[32mDownload[0m https://registry.npmjs.org/@supabase/realtime-js/-/realtime-js-2.121.0.tgz
+[0m[32mDownload[0m https://registry.npmjs.org/@supabase/functions-js/-/functions-js-2.121.0.tgz
+[0m[32mDownload[0m https://registry.npmjs.org/iceberg-js/-/iceberg-js-0.8.1.tgz
+[0m[32mDownload[0m https://registry.npmjs.org/tslib/-/tslib-2.8.1.tgz
+[0m[32mDownload[0m https://registry.npmjs.org/@supabase/phoenix/-/phoenix-0.4.5.tgz
+[0m[32mCheck[0m asaas-manage-charge/index.ts
+[0m[32mCheck[0m asaas-webhook/index.ts

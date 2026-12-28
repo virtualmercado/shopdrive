@@ -117,7 +117,7 @@ CREATE TABLE public.asaas_charge_operations (
     OR (kind = 'refund' AND value BETWEEN 0.01 AND 99999999.99 AND value = round(value, 2))),
   CONSTRAINT asaas_charge_operations_outcome_check CHECK (outcome_code IS NULL OR outcome_code ~ '^[A-Z_]{3,60}$'),
   CONSTRAINT asaas_charge_operations_payer_url_check CHECK (
-    payer_action_url IS NULL OR (kind = 'refund' AND payer_action_url ~ '^https://([a-z0-9-]+\.)*asaas\.com/[\x21-\x7e]{1,400}$')),
+    payer_action_url IS NULL OR (kind = 'refund' AND payer_action_url ~ '^https://([a-z0-9-]+\.)*asaas\.com/[\x21-\x7e]{1,250}$')),
   CONSTRAINT asaas_charge_operations_send_check CHECK ((kind = 'release') = (send_started_at IS NULL)),
   CONSTRAINT asaas_charge_operations_concluded_check CHECK (
     (state IN ('done', 'refused', 'not_applied', 'denied')) = (concluded_at IS NOT NULL)),
@@ -422,7 +422,7 @@ BEGIN
       RETURN jsonb_build_object('state', 'awaiting_official_state');
     END IF;
     IF op.state NOT IN ('claimed', 'unknown') THEN RETURN jsonb_build_object('state', op.state); END IF;
-    v_url := CASE WHEN p_payer_action_url ~ '^https://([a-z0-9-]+\.)*asaas\.com/[\x21-\x7e]{1,400}$' THEN p_payer_action_url END;
+    v_url := CASE WHEN p_payer_action_url ~ '^https://([a-z0-9-]+\.)*asaas\.com/[\x21-\x7e]{1,250}$' THEN p_payer_action_url END;
     UPDATE public.asaas_charge_operations SET state = 'requested', outcome_code = 'REFUND_REQUESTED', payer_action_url = v_url WHERE id = op.id;
     RETURN jsonb_build_object('state', 'requested');
   END IF;

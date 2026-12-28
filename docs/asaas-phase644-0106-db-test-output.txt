@@ -1,0 +1,66 @@
+Asaas Fase 6.4.4 - migration 0106 (proposta) - banco descartavel local (PostgreSQL 17), dados sinteticos, sem Asaas
+Comando: python3 scripts/test-asaas-lifecycle-0106-db.py
+Data: 2026-12-28T00:49:34Z
+
+ok   A01 the five replica functions to be replaced have the exact bodies read on the hosted database
+ok   A02 no platform role named, no transaction control, no role, owner, default-privilege or trigger-disabling statement
+ok   A03 each replaced function is the applied text plus only the marked 0106 lines
+ok   A04 a function that differs from the homologated body: proposal refused, nothing changed
+ok   A05 a variant that would let visitors execute the new functions is refused by the final check, full rollback
+ok   A06 pre-application conference: every row true on the replica
+ok   A07 the proposal applies in one transaction with every final check passing
+ok   A08 charges, orders, events, authorizations and payer associations are byte-identical after the application (homologation charge and its order included)
+ok   A09 post-application conference: every row true on the replica
+ok   A10 a second application is refused
+ok   A11 with no operation recorded the reversal restores the five homologated bodies, removes table, triggers and functions and keeps every record
+ok   K01 unpaid linked boleto: the panel reading offers cancellation, not refund
+ok   K02 cancellation is not started without the official situation read in the last two minutes; nothing recorded
+ok   K03 another owner, the Master, an unauthorized store, the homologation store, and the merchant, visitor and Master sessions cannot start a cancellation: backend only, own store only
+ok   K04 after the official read: two simultaneous confirmations yield a single cancellation request; the charge itself is not changed by the request
+ok   K05 the provider answer alone never cancels the charge: it waits for the official situation
+ok   K06 official situation "removed": charge cancelled, request concluded; the order is not cancelled and no stock moves
+ok   K07 a cancelled charge that was not released still keeps the order away from the other gateways (0103 preserved)
+ok   K08 a confirmed charge is never cancelled: request refused, nothing recorded
+ok   K08 a settled charge is never cancelled: request refused, nothing recorded
+ok   K09 inconclusive cancellation (timeout, communication failure): charge still active, order still locked, gateways still refused, no second request, not releasable
+ok   K10 an official read made right after the send does not conclude "nothing happened"
+ok   K11 a later official read still showing the boleto active concludes the request as not applied; only then a new request is accepted
+ok   K12 payment arriving while a cancellation is open: the charge keeps the true situation (settled), the order is approved and the request ends refused
+ok   K13 only the validation refusal of the provider (HTTP 400) ends the request as refused; any other answer or another token changes nothing
+ok   K14 an overdue boleto is not closed by the due date: still locks the order and the gateways, is not releasable, and can be cancelled by the merchant
+ok   K15 the authentic removal notification concludes an open cancellation of an overdue boleto
+ok   K16 a payment notification still waiting to be processed blocks the cancellation
+ok   K17 reservation, send in progress, order without charge, unknown order and unknown operation are refused without recording anything
+ok   F01 unpaid and merely confirmed charges cannot have a refund requested (settlement is never presumed)
+ok   F02 refund of a settled boleto: only after the official read; the amount is the paid amount recorded, never sent by the caller
+ok   F03 refund requested: the charge stays settled (no money presumed returned), the order stays approved and locked, no stock moves; the panel shows the payer link and no provider id
+ok   F04 authentic "refund in progress" notification: the request moves to processing; the charge is still settled
+ok   F05 an official answer whose completed refunds do not reach the paid amount does not conclude the refund
+ok   F06 full refund proven by the complete official list: charge refunded, request concluded; the order is not cancelled, stock is not returned, the case goes to review
+ok   F07 after the proven refund the merchant cancels the order through the normal order transition, which returns the stock once
+ok   F08 refund denied by the provider: request ends denied, charge still settled, order untouched; an address outside the provider is never stored; a new request is possible
+ok   F09 inconclusive refund request: an early read concludes nothing; the official situation "refund requested" confirms the request, without touching the charge
+ok   F10 follow-up by official reads: processing, then denied only with the complete official list showing no refund in progress; an incomplete list concludes nothing
+ok   F11 inconclusive refund request that the later official read shows never existed: concluded as not applied
+ok   L01 only the backend acting for a verified Master releases; merchants, visitors and browser sessions cannot; a reason is mandatory
+ok   L02 never released: reservation still valid, send in progress, inconclusive, under review, active, paid, cancelled without official proof, with pending payment notification, and the homologation charge
+ok   L03 expired reservation never sent: released and blocked in the same transaction; it can no longer be renewed, sent or reissued; who, when, why and the previous situation are recorded
+ok   L04 after the release the order accepts another gateway (boleto claim and checkout) and can be edited; the Asaas history remains on the order
+ok   L05 definitive refusal of the provider: refused by the gateways before the release, accepted after; the charge row is not changed
+ok   L06 boleto cancelled with official proof: released once (a repetition is answered "already released"), then InfinitePay accepts the order
+ok   L07 fully refunded charge: releasable; the release itself never changes the order or the stock
+ok   L08 two releases, a renewal of the reservation and a checkout claim at the same time: exactly one of release or renewal wins, a single release record, and the checkout only advances if the release won
+ok   L09 a release requested while another operation holds the order (issue, checkout, notification) waits for it: same lock order, no deadlock
+ok   L10 a released boleto restored at the provider: the charge shows the true situation, locks the order again, is refused by new gateway claims and goes to review
+ok   L11 late payment of a released boleto: recorded as settled with the paid amount, never approves the order by itself, registered for review
+ok   L12 order released, paid by another gateway, and then the old boleto is paid too: both payments stay recorded, the order is not approved twice, the Master sees the case in the review list
+ok   L13 the Master reads charges, verdicts, open requests and releases, without provider ids; merchants and visitors cannot
+ok   L14 the operations history cannot be written, changed, deleted or read outside the functions: not by the backend credential, not by a merchant, and concluded records not even by the owner
+ok   P01 an order that never used Asaas goes to the existing gateways exactly as before
+ok   P02 the 0104 synchronization is unchanged for a charge that was never released
+ok   P03 another store sees nothing of this order and cannot act on it
+ok   P04 the homologation store keeps its path and its protection: its charges are never released, and the settled historical charge and its order were not touched by any test
+ok   P05 withdrawing the individual authorization closes cancellation, refund and the panel reading immediately
+ok   R01 once any operation or release exists the reversal is refused: history is never erased
+
+60/60 checks passed

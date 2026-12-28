@@ -1,5 +1,12 @@
 # Roadmap — Custom Domains V2: provisionamento automático Cloudflare + ingress multi-hostname
 
+## Asaas Fase 6.4.4 — Cancelamentos, estornos e liberação de reservas — 2026-12-28
+
+- [x] Proposta preparada (migration 0106, reversão, conferências, função de cobranças, bloco Boleto Asaas); testes: banco 60/60, função 18/18 + 46/46 + 32/32, tela 6/6, navegador 14/14, conferência prévia real 9/9. Relatório: `docs/asaas-phase644.md`.
+- [ ] Aplicar a migration 0106, implantar `asaas-webhook` e `asaas-manage-charge`, aplicar a tela e publicar — aguardando aprovação expressa dos hashes pelo usuário.
+- [ ] Tela de Asaas no painel Master (liberação e revisões) — não existe; aguardando decisão do usuário.
+- [ ] Confirmar em Sandbox o comportamento do estorno de boleto negado — depende de autorização para chamadas ao Asaas.
+
 ## Checkpoint 01 — Publicação e manutenção — 2026-12-01
 
 - [x] Versão candidata `23d8d8af` publicada em shopdrive.com.br em 01/12/2026 01:54 UTC (única diferença: `previewAuthStorage.ts`); sem alteração de código, banco, migrations, permissões, credenciais ou flags; zero chamadas Asaas.

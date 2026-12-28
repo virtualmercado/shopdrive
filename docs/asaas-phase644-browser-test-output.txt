@@ -1,0 +1,33 @@
+Asaas Fase 6.4.4 - bloco Boleto Asaas proposto - regras da tela e navegador (desktop 1280x1800, celular 390x844), copia isolada, sem backend e sem Asaas
+Comando: bash scripts/test-asaas-order-lifecycle-ui.sh
+
+== screen rules (unit) ==
+
+[1m[30m[46m RUN [49m[39m[22m [36mv4.1.10 [39m[90m<copia-temporaria>[39m
+
+ [32m✓[39m src/lib/asaasOrderBoleto.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 25[2mms[22m[39m
+ [32m✓[39m docs/asaas-phase644-proposal/frontend/src/lib/asaasOrderBoleto.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 28[2mms[22m[39m
+ [32m✓[39m docs/asaas-phase642-643-proposal/frontend/src/lib/asaasOrderBoleto.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 21[2mms[22m[39m
+
+[2m Test Files [22m [1m[32m3 passed[39m[22m[90m (3)[39m
+[2m      Tests [22m [1m[32m16 passed[39m[22m[90m (16)[39m
+[2m   Start at [22m 00:47:50
+[2m   Duration [22m 333ms[2m (transform 71ms, setup 0ms, import 96ms, tests 75ms, environment 0ms)[22m
+
+== browser, desktop and mobile ==
+ok   desktop: cancellation: confirmation with order, amount and due date; going back sends nothing; one request with only the order; then cancelled, not payable, order not cancelled, release explained
+ok   desktop: overdue boleto is shown as still linked; an inconclusive cancellation keeps the boleto valid on screen and offers only the follow-up, which never sends a second cancellation
+ok   desktop: a boleto paid before the cancellation: refusal in plain words, payment shown, no cancel and no refund button while it is only confirmed
+ok   desktop: refund request: confirmation explains that money returns only after the Asaas concludes; one request without amount; then the payment stays confirmed, the payer link is shown and no second request is offered
+ok   desktop: refund follow-up: processing is not refunded; concluded only after the official answer, with the notice that order and stock were not changed
+ok   desktop: closed boletos: without the release the merchant is told to ask for it; after the release the order is shown as free for another payment method, with no Asaas action left
+ok   desktop: no page error, no direct table write, every request carries only the order and the action, nothing reached a backend or Asaas
+ok   mobile: cancellation: confirmation with order, amount and due date; going back sends nothing; one request with only the order; then cancelled, not payable, order not cancelled, release explained
+ok   mobile: overdue boleto is shown as still linked; an inconclusive cancellation keeps the boleto valid on screen and offers only the follow-up, which never sends a second cancellation
+ok   mobile: a boleto paid before the cancellation: refusal in plain words, payment shown, no cancel and no refund button while it is only confirmed
+ok   mobile: refund request: confirmation explains that money returns only after the Asaas concludes; one request without amount; then the payment stays confirmed, the payer link is shown and no second request is offered
+ok   mobile: refund follow-up: processing is not refunded; concluded only after the official answer, with the notice that order and stock were not changed
+ok   mobile: closed boletos: without the release the merchant is told to ask for it; after the release the order is shown as free for another payment method, with no Asaas action left
+ok   mobile: no page error, no direct table write, every request carries only the order and the action, nothing reached a backend or Asaas
+
+14/14 checks passed
