@@ -1,0 +1,23 @@
+-- ASAAS FASE 10 - MODELO do agendamento da recuperacao de notificacoes financeiras pendentes.
+-- NAO E UMA MIGRATION E NAO DEVE SER EXECUTADO NESTA ETAPA. Nenhum agendamento existe nem e criado pela entrega.
+-- So pode ser usado depois de uma autorizacao propria, e somente depois de publicada a funcao asaas-webhook com
+-- FINANCIAL_SCHEDULED_RECOVERY_ENABLED = true. Antes disso a funcao recusa a chamada (503) sem ler nada.
+-- A recuperacao e a que ja existe (0100): lotes de ate 50 eventos por loja, uma execucao por loja de cada vez,
+-- consultas oficiais ao Asaas apenas quando um evento exige o estado oficial. Frequencia sugerida: 1 vez por hora
+-- (24 execucoes por dia); a frequencia e uma decisao do usuario.
+--
+-- 1) Token do trabalho interno (mesmo mecanismo dos demais trabalhos):
+--   INSERT INTO public.internal_job_tokens(job_name, token)
+--   VALUES ('asaas-financial-recovery', encode(extensions.gen_random_bytes(32), 'hex'))
+--   ON CONFLICT (job_name) DO NOTHING;
+--
+-- 2) Agendamento:
+--   SELECT cron.schedule('asaas-financial-recovery', '7 * * * *', $job$
+--     select net.http_post(
+--       url := '<endereco das funcoes do projeto>/asaas-webhook',
+--       headers := jsonb_build_object('Content-Type', 'application/json', 'x-asaas-financial-recovery-job', '1',
+--         'x-internal-job-token', (select token from public.internal_job_tokens where job_name = 'asaas-financial-recovery')),
+--       body := '{}'::jsonb) as request_id;
+--   $job$);
+--
+-- 3) Desativacao: SELECT cron.unschedule(jobid) FROM cron.job WHERE jobname = 'asaas-financial-recovery';

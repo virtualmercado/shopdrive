@@ -1,0 +1,29 @@
+ok   A01 the proposal only creates functions: no table, trigger, policy, replacement, removal, write, role statement or subscription invoice reading
+ok   A02 pre-application conference: every row true on the replica
+ok   A03 a variant that would let visitors execute the new functions is refused by the final check, nothing created
+ok   A04 the proposal applies in one transaction with every final check passing
+ok   A05 every record and every existing function (body and privileges) is byte-identical after the application
+ok   A06 post-application conference: every row true on the replica
+ok   A07 a second application is refused
+ok   A08 the reversal removes only the five functions and keeps every record and existing function
+ok   R01 without the individual authorization the section does not exist; visitors and the backend credential cannot execute the readings
+ok   R02 pending, overdue, confirmed, settled, cancelled and refunded: each charge counts in exactly one indicator, and the indicators add up to the grand total
+ok   R03 the status filter lists only that situation; the indicators keep describing the whole period
+ok   R04 search by order number or buyer name; wildcard characters are taken literally
+ok   R05 period filter by due date limits list, total and indicators; an inverted period or an unknown situation is refused
+ok   R06 sharing is offered only for a linked unpaid boleto (never cancelled, refunded, paid or not issued); situation and actions are the ones of the order panel; the list carries no provider id or boleto data and the readings write nothing
+ok   R07 50 charges per page, no charge repeated or lost between pages, grand total over every page
+ok   R08 another authorized store sees none of these charges, totals or indicators, even searching the order number; the reading accepts no store identifier
+ok   R09 withdrawing the individual authorization closes the section immediately
+ok   M01 only a signed-in platform administrator reads the Master management; merchants, visitors and the backend credential are refused
+ok   M02 overview: subaccounts, authorized stores, charges and pending events match the records; no Production subaccount and no recovery schedule
+ok   M03 financial notifications per subaccount and the pending events are shown without credentials, provider ids, notification contents or buyer data
+ok   M04 charges for the Master: 50 per page, every Sandbox charge exactly once, release verdict equal to the 0106 rule
+ok   M05 the releasable view holds only charges proven closed (cancelled with official proof, fully refunded); active, paid and valid reservations are never offered
+ok   M06 release through the existing 0106 function: reason mandatory, paid charge refused, merchant refused, one audited release; the order and the stock are not changed
+ok   M07 after the release the merchant sees the boleto as released, still without sharing, cancellation or a second Asaas boleto
+ok   M08 charges of the homologation store are marked and never releasable
+ok   M09 with every store authorization off the overview reports none and the merchant section is closed
+
+26/26 checks passed
+exit 0
