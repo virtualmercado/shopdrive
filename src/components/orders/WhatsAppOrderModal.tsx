@@ -34,6 +34,9 @@ interface WhatsAppOrderModalProps {
     created_at?: string | null;
   } | null;
   storeName?: string;
+  /** Ready message (for example the boleto of the order). When given, the order summary is not built. */
+  messageOverride?: string | null;
+  description?: string;
 }
 
 const normalizePhone = (raw: string): string => raw.replace(/[^0-9+]/g, "");
@@ -43,17 +46,21 @@ export function WhatsAppOrderModal({
   onOpenChange,
   order,
   storeName = "Nossa Loja",
+  messageOverride = null,
+  description,
 }: WhatsAppOrderModalProps) {
   const { storeId, client: supabase } = useMerchantStore();
   const isMobile = useIsMobile();
-  const [phone, setPhone] = useState("");
-  const [message, setMessage] = useState("");
+  // A ready message (boleto) is shown from the first render: the window never appears with an empty message to send.
+  const [phone, setPhone] = useState(() => (messageOverride != null ? order?.customer_phone ?? "" : ""));
+  const [message, setMessage] = useState(() => messageOverride ?? "");
   const [loadingItems, setLoadingItems] = useState(false);
 
   useEffect(() => {
     const load = async () => {
       if (!open || !order) return;
       setPhone(order.customer_phone ?? "");
+      if (messageOverride != null) { setMessage(messageOverride); return; }
       setLoadingItems(true);
       try {
         const { data: items } = await supabase
@@ -89,7 +96,7 @@ export function WhatsAppOrderModal({
       }
     };
     load();
-  }, [open, order, storeName]);
+  }, [open, order, storeName, messageOverride]);
 
   const handleOpen = () => {
     const normalized = normalizePhone(phone);
@@ -126,8 +133,8 @@ export function WhatsAppOrderModal({
             Enviar por WhatsApp
           </DialogTitle>
           <DialogDescription>
-            Envie o resumo do pedido {order.order_number ?? `#${order.id.slice(0, 8)}`} para o
-            cliente via WhatsApp.
+            {description ?? <>Envie o resumo do pedido {order.order_number ?? `#${order.id.slice(0, 8)}`} para o
+            cliente via WhatsApp.</>}
           </DialogDescription>
         </DialogHeader>
 

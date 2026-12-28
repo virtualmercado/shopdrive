@@ -9,6 +9,8 @@ import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
 import { toast } from "@/hooks/use-toast";
 import { useMerchantStore } from "@/hooks/useMerchantStore";
+import { AsaasBoletoShareButton } from "@/components/orders/AsaasBoletoShareButton";
+import { canShareBoleto } from "@/lib/asaasBoletoShare";
 import {
   INELIGIBLE_REASON, buyerDocument, closedNotice, defaultDueDate, dueDateAllowed, formatDay, formatDigitableLine, formatMoney, issueMessage,
   lifecycleMessage, operationNotice, operationOpen, stageLabel,
@@ -45,6 +47,7 @@ export const AsaasOrderBoleto = ({ orderId }: { orderId: string }) => {
   const refresh = () => {
     queryClient.invalidateQueries({ queryKey: key });
     queryClient.invalidateQueries({ queryKey: ["orders", storeId] });
+    queryClient.invalidateQueries({ queryKey: ["asaas-receivables", storeId] });
   };
   const request = useMutation({
     mutationFn: async (body: Record<string, unknown>) => {
@@ -150,6 +153,7 @@ export const AsaasOrderBoleto = ({ orderId }: { orderId: string }) => {
                 </a>
               </Button>
             )}
+            {canShareBoleto(charge) && <AsaasBoletoShareButton orderId={orderId} />}
             {["issuing", "verification_required"].includes(charge.stage) && (
               <div className="space-y-2">
                 <p className="text-muted-foreground">A emissão ainda não foi concluída. Nenhum novo boleto é gerado: a verificação apenas consulta o que já foi enviado.</p>

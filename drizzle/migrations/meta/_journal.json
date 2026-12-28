@@ -750,6 +750,13 @@
       "when": 1798421908766,
       "tag": "0106_asaas_phase644_charge_lifecycle",
       "breakpoints": true
+    },
+    {
+      "idx": 107,
+      "version": "7",
+      "when": 1798425366317,
+      "tag": "0107_asaas_phases_7_9_10_receivables_master_read_only",
+      "breakpoints": true
     }
   ]
 }

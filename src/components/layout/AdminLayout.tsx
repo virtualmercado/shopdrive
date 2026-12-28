@@ -19,7 +19,8 @@ import {
   Megaphone,
   LayoutTemplate,
   ClipboardCheck,
-  Settings
+  Settings,
+  Landmark,
 } from "lucide-react";
 import sdLogo from "@/assets/logo-header-menu-sd.png";
 import { Link, useLocation, useNavigate } from "react-router-dom";
@@ -49,6 +50,7 @@ const AdminLayout = ({ children }: AdminLayoutProps) => {
     { icon: LayoutTemplate, label: "Templates por Marca", path: "/gestor/templates-marca" },
     { icon: Megaphone, label: "Comunicação", path: "/gestor/comunicacao" },
     { icon: LinkIcon, label: "Integrações", path: "/gestor/integracoes" },
+    { icon: Landmark, label: "Asaas BaaS", path: "/gestor/asaas" },
     { icon: Layers, label: "Gerenciador CMS", path: "/gestor/cms" },
     { icon: Image, label: "Biblioteca de Mídia", path: "/gestor/biblioteca-midia" },
     { icon: BarChart3, label: "Relatórios", path: "/gestor/relatorios" },

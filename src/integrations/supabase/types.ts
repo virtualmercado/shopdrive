@@ -10050,6 +10050,14 @@ export type Database = {
         Args: { p_charge_id: string }
         Returns: boolean
       }
+      _asaas_charge_stage: {
+        Args: {
+          p_last_error_code: string
+          p_reservation_state: string
+          p_status: string
+        }
+        Returns: string
+      }
       _asaas_charge_transition_allowed: {
         Args: { p_new: string; p_old: string }
         Returns: boolean
@@ -10400,6 +10408,10 @@ export type Database = {
         Args: { p_reason?: string; p_trial_id: string }
         Returns: Json
       }
+      admin_get_asaas_baas_overview: {
+        Args: Record<PropertyKey, never>
+        Returns: Json
+      }
       admin_get_brand_network_activations: {
         Args: {
           p_brand_account_id?: string
@@ -10456,6 +10468,10 @@ export type Database = {
       }
       admin_list_asaas_charge_lifecycle: {
         Args: Record<PropertyKey, never>
+        Returns: Json
+      }
+      admin_list_asaas_charges: {
+        Args: { p_page: number; p_search: string; p_view: string }
         Returns: Json
       }
       admin_list_asaas_order_sync_reviews: {
@@ -11343,6 +11359,20 @@ export type Database = {
         Returns: Json
       }
       get_my_asaas_order_charge: { Args: { p_order_id: string }; Returns: Json }
+      get_my_asaas_receivables: {
+        Args: {
+          p_from: string
+          p_page: number
+          p_search: string
+          p_status: string
+          p_to: string
+        }
+        Returns: Json
+      }
+      get_my_asaas_receivables_access: {
+        Args: Record<PropertyKey, never>
+        Returns: boolean
+      }
       get_my_brand_network_activation_detail: {
         Args: { p_brand_account_id?: string; p_store_key: string }
         Returns: Json

@@ -4,6 +4,7 @@ import { type AsaasWebhookDeps } from "./webhook.ts";
 import { routeAsaasWebhook } from "./financialWebhook.ts";
 import { createFinancialWebhookDeps, FINANCIAL_RECOVERY_HEADER, handleManualFinancialRecovery } from "./financialWiring.ts";
 import { createAsaasEventReconciler } from "../_shared/asaasAccountReconciliation.ts";
+import { FINANCIAL_SCHEDULED_RECOVERY_ENABLED, routeScheduledFinancialRecovery } from "./financialRecoveryJob.ts";
 
 // Browser preflight of the manual recovery: only declares its header. Authentication stays in the recovery handler.
 const preflightHeaders = {
@@ -50,6 +51,16 @@ Deno.serve(async (req) => {
   };
 
   try {
+    // Phase 10: scheduled recovery of pending financial notifications. Prepared and off: refused before any token, database or provider use.
+    const scheduled = await routeScheduledFinancialRecovery(req, {
+      enabled: () => FINANCIAL_SCHEDULED_RECOVERY_ENABLED === true,
+      verifyJobToken: async (job, token) => {
+        const { data, error } = await admin.rpc("verify_internal_job_token", { p_job: job, p_token: token });
+        return !error && data === true;
+      },
+      financial: () => createFinancialWebhookDeps(admin, (name) => Deno.env.get(name), fetch),
+    });
+    if (scheduled) return json(scheduled.body, scheduled.status);
     // PAYMENT_* never reaches the account handler; while the financial path is closed it is refused with 503.
     const financial = createFinancialWebhookDeps(admin, (name) => Deno.env.get(name), fetch);
     // Manual recovery: its own header, a signed-in platform administrator, never a webhook token.

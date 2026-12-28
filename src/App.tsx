@@ -29,6 +29,7 @@ import AdminStoreOnboarding from "./pages/admin/AdminStoreOnboarding";
 import Shipping from "./pages/dashboard/Shipping";
 import PaymentMethods from "./pages/dashboard/PaymentMethods";
 import AsaasBaasActivation from "./pages/dashboard/AsaasBaasActivation";
+import Receivables from "./pages/dashboard/Receivables";
 import Customers from "./pages/dashboard/Customers";
 import CustomerDetail from "./pages/dashboard/CustomerDetail";
 import CatalogPDF from "./pages/dashboard/CatalogPDF";
@@ -75,6 +76,7 @@ import AdminCommandCenter from "./pages/admin/AdminCommandCenter";
 import AdminAI from "./pages/admin/AdminAI";
 import AdminSubscribers from "./pages/admin/AdminSubscribers";
 import AdminInvoices from "./pages/admin/AdminInvoices";
+import AdminAsaas from "./pages/admin/AdminAsaas";
 import AdminAutomations from "./pages/admin/AdminAutomations";
 import AdminIntegrations from "./pages/admin/AdminIntegrations";
 import AdminReports from "./pages/admin/AdminReports";
@@ -139,6 +141,7 @@ function App() {
               <Route path="/gestor/assinantes" element={<AdminRoute><AdminSubscribers /></AdminRoute>} />
               <Route path="/gestor/configuracao-lojas" element={<AdminRoute><AdminStoreOnboarding /></AdminRoute>} />
               <Route path="/gestor/faturas" element={<AdminRoute><AdminInvoices /></AdminRoute>} />
+              <Route path="/gestor/asaas" element={<AdminRoute><AdminAsaas /></AdminRoute>} />
               <Route path="/gestor/automacoes" element={<AdminRoute><AdminAutomations /></AdminRoute>} />
               <Route path="/gestor/comunicacao" element={<AdminRoute><AdminCommunication /></AdminRoute>} />
               <Route path="/gestor/templates-marca" element={<AdminRoute><AdminBrandTemplates /></AdminRoute>} />
@@ -175,6 +178,7 @@ function App() {
               <Route path="/lojista/shipping" element={<MerchantRoute><Shipping /></MerchantRoute>} />
               <Route path="/lojista/payment-methods" element={<MerchantRoute><PaymentMethods /></MerchantRoute>} />
               <Route path="/lojista/payment-methods/asaas" element={<MerchantRoute><AsaasBaasActivation /></MerchantRoute>} />
+              <Route path="/lojista/contas-a-receber" element={<MerchantRoute><Receivables /></MerchantRoute>} />
               <Route path="/lojista/catalog-pdf" element={<MerchantRoute><CatalogPDF /></MerchantRoute>} />
               <Route path="/lojista/customize" element={<MerchantRoute><Customize /></MerchantRoute>} />
               <Route path="/lojista/settings" element={<MerchantRoute><Settings /></MerchantRoute>} />

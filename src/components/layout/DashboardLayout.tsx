@@ -25,11 +25,13 @@ import {
   Loader2,
   AlertTriangle,
   Network,
+  Receipt,
 } from "lucide-react";
 import { useMinhaRedeMenuVisible } from "@/hooks/useBrandNetwork";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { useAsaasReceivablesAccess } from "@/hooks/useAsaasReceivablesAccess";
 import { useAuth } from "@/hooks/useAuth";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
@@ -336,6 +338,7 @@ const DashboardLayout = ({ children, pageTitle }: DashboardLayoutProps) => {
   };
 
   const showMinhaRede = useMinhaRedeMenuVisible();
+  const showReceivables = useAsaasReceivablesAccess();
   const menuItems = [
     { icon: LayoutDashboard, label: "Dashboard", path: "/lojista" },
     { icon: Package, label: "Produtos", path: "/lojista/products" },
@@ -343,6 +346,7 @@ const DashboardLayout = ({ children, pageTitle }: DashboardLayoutProps) => {
     { icon: Users, label: "Clientes", path: "/lojista/customers" },
     { icon: Truck, label: "Editar Frete", path: "/lojista/shipping" },
     { icon: CreditCard, label: "Gateway de Pagamento", path: "/lojista/payment-methods" },
+    ...(showReceivables ? [{ icon: Receipt, label: "Contas a Receber", path: "/lojista/contas-a-receber" }] : []),
     { icon: FileText, label: "Catálogo PDF", path: "/lojista/catalog-pdf" },
     { icon: Store, label: "Minha Loja", path: "/lojista/store" },
     { icon: Palette, label: "Personalizar", path: "/lojista/customize" },
