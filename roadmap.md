@@ -3,15 +3,16 @@
 ## Asaas Fases 7, 9 e 10 — Contas a Receber, WhatsApp e Asaas BaaS no Master — 2026-12-28
 
 - [x] Proposta consolidada concluída (migration 0107 somente leitura, reversão, conferências, recuperação programada desligada, telas); testes: banco 28/28, regras 50/50, navegador 28/28, recuperação 6/6 + 31/31, conferência prévia real 5/5. Relatório e hashes: `docs/asaas-phases-7-9-10.md`.
-- [ ] Aplicar a 0107, implantar `asaas-webhook`, aplicar as telas e publicar — aguardando aprovação expressa dos hashes.
-- [ ] Loja sem autorização e com histórico: hoje somente consulta; abrir/compartilhar boleto em aberto — aguardando decisão do usuário.
+- [x] Aprovada e implantada em 28/12/2026: migration 0107 (conferências 5/5 e 6/6), `asaas-webhook` com a recuperação desligada, telas e publicação (commit `de1d6abd`).
+- [x] Loja sem autorização e com histórico: somente consulta, confirmado pelo usuário em 28/12/2026.
 - [ ] Ativar a recuperação programada e liberar a alteração da autorização de emissão por loja — aguardando autorização própria.
+- [ ] Fase 8 — não iniciada; aguardando autorização.
 
 ## Asaas Fase 6.4.4 — Cancelamentos, estornos e liberação de reservas — 2026-12-28
 
 - [x] Proposta preparada (migration 0106, reversão, conferências, função de cobranças, bloco Boleto Asaas); testes: banco 60/60, função 18/18 + 46/46 + 32/32, tela 6/6, navegador 14/14, conferência prévia real 9/9. Relatório: `docs/asaas-phase644.md`.
 - [x] Aprovada e implantada em 28/12/2026: migration 0106 (conferências 9/9 e 12/12), `asaas-webhook` e `asaas-manage-charge`, tela e publicação. Cancelamento, estorno e emissão desligados; liberação pelo Master ligada.
-- [x] Tela de liberação administrativa do Master — incluída na proposta das Fases 7, 9 e 10 (aguardando aprovação).
+- [x] Tela de liberação administrativa do Master — entregue com as Fases 7, 9 e 10 (Asaas BaaS no Master).
 - [ ] Habilitar cancelamento e estorno pelo lojista — aguardando autorização própria do usuário.
 - [ ] Confirmar em Sandbox o comportamento do estorno de boleto negado — depende de autorização para chamadas ao Asaas.
 

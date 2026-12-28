@@ -1,6 +1,6 @@
 # Asaas — Fases 7, 9 e 10 — Contas a Receber, compartilhamento por WhatsApp e gerenciamento pelo Master — Relatório
 
-Situação em 28/12/2026: **PROPOSTA**. Nada foi aplicado, implantado, publicado ou agendado. Nenhuma chamada ao Asaas. A Fase 8 não foi iniciada.
+Situação em 28/12/2026: **IMPLANTADA** (seção 12). As seções 1 a 11 são o texto da proposta aprovada. Nenhuma chamada ao Asaas. A Fase 8 não foi iniciada.
 
 ## 1. O que a entrega contém
 
@@ -108,3 +108,28 @@ Reversão, na ordem inversa: (1) retirar as telas (rotas, itens de menu, arquivo
 
 ## 11. Como repetir os testes
 `python3 scripts/test-asaas-receivables-0107-db.py` · `bash scripts/test-asaas-recovery-job.sh` · `bash scripts/test-asaas-receivables-ui.sh`
+
+
+## 12. Implantação — 28/12/2026
+
+Aprovação expressa do usuário sobre o commit `40ed0225`, os 28 arquivos da seção 7 e a migration 0107 (`dec00cc3…7cab7`); modalidade somente consulta confirmada para loja sem autorização e com histórico.
+
+| Etapa | Resultado |
+|---|---|
+| Hashes dos 28 arquivos reconferidos antes de qualquer alteração | idênticos à seção 7 |
+| Conferência prévia no banco real | **5/5** |
+| Migration 0107 pelo mecanismo oficial (`drizzle/migrations/0107_asaas_phases_7_9_10_receivables_master_read_only.sql`) | aplicada; arquivo byte a byte igual ao aprovado |
+| Conferência posterior no banco real | **6/6** |
+| Função `asaas-webhook` | implantada com os três arquivos aprovados; recuperação programada desligada |
+| Telas (12 arquivos novos ou substituídos e os três arquivos compartilhados do `shared-files.patch`) | aplicadas, idênticas às aprovadas; verificação de tipos sem erros; regras das telas aprovadas |
+| Publicação | feita (commit `de1d6abd`); shopdrive.com.br serve a versão com Contas a Receber e Asaas BaaS |
+
+Travas na implantação: emissão `false`, cancelamento `false`, estorno `false`, alteração da autorização de emissão por loja `false`, recuperação programada `false`, liberação pelo Master `true`. Nenhuma loja autorizada a emitir; nenhuma subconta fora do Sandbox; nenhum agendamento criado (8 agendamentos existentes, idênticos antes e depois).
+
+Verificações sem efeito: chamada à função com o cabeçalho da recuperação programada é recusada (503, `scheduled_recovery_not_enabled`); chamada sem credencial é recusada (401); as duas telas novas, sem sessão, levam à entrada do lojista e do Master.
+
+Preservação (quantidade e resumo do conteúdo, antes da migration e depois da publicação): cobrança (1), notificações financeiras (2), operações (0), subconta (1), autorizações por loja (2), associação de pagador (1), pedidos (236) e agendamentos (8) — idênticos. A 0107 criou apenas funções; gateways existentes e configurações de pagamento não foram tocados.
+
+Não verificado: telas com sessão real de lojista ou de Master; qualquer operação real no Asaas.
+
+Pendências: abrir/compartilhar boleto por loja sem autorização (não solicitado; exigiria alterar a 0106); alteração da autorização de emissão por loja; ativação da recuperação programada; cancelamento e estorno pelo lojista; Fase 8 — todas aguardam autorização própria.
