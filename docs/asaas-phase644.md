@@ -1,6 +1,6 @@
-# Asaas — Fase 6.4.4 — Cancelamentos, vencimentos, estornos e liberação de reservas — Relatório (proposta)
+# Asaas — Fase 6.4.4 — Cancelamentos, vencimentos, estornos e liberação de reservas — Relatório
 
-Data: 28/12/2026. **Nada foi aplicado, implantado ou publicado.** Nenhuma chamada ao Asaas. Nenhum registro no banco real (somente leituras de conferência). Fases seguintes não iniciadas. Aguardando aprovação expressa por SHA-256.
+Data da proposta: 28/12/2026. **Aprovada pelo usuário e implantada em 28/12/2026** (ver seção 11). Nenhuma chamada ao Asaas. Fases seguintes não iniciadas.
 
 Numeração: a migration desta fase é a **0106**. O número 0105 já pertence à correção dos indicadores financeiros do painel Master, aplicada em 27/12/2026.
 
@@ -137,3 +137,34 @@ python3 scripts/test-asaas-lifecycle-0106-db.py     # banco descartável local
 bash scripts/test-asaas-charge-lifecycle.sh         # função proposta
 bash scripts/test-asaas-order-lifecycle-ui.sh       # regras da tela e navegador
 ```
+
+## 11. Implantação — 28/12/2026
+
+Aprovação expressa do usuário sobre o commit `aad90fcd` e os hashes da seção 5 (migration 0106 `f014cecd…e527`).
+
+| Etapa | Resultado |
+|---|---|
+| Hashes dos 14 arquivos aprovados reconferidos antes de qualquer alteração | idênticos à seção 5 |
+| Conferência prévia no banco real | **9/9** |
+| Migration 0106 pelo mecanismo oficial (`drizzle/migrations/0106_asaas_phase644_charge_lifecycle.sql`) | aplicada; arquivo byte a byte igual ao aprovado (mesmo SHA-256) |
+| Conferência posterior no banco real | **12/12** |
+| Funções `asaas-webhook` e `asaas-manage-charge` | implantadas; arquivos em `supabase/functions/` com os mesmos SHA-256 da seção 5 |
+| Tela (três arquivos) | aplicada com os mesmos SHA-256; verificação do projeto sem erros; regras da tela 6/6 |
+| Publicação | feita |
+
+Travas na implantação: cancelamento `false`, estorno `false`, emissão pelo lojista `false`, emissão de homologação `false`, liberação pelo Master `true`. Nenhuma loja autorizada a emitir, nenhuma subconta fora do Sandbox.
+
+Preservação (comparação antes da migration e depois da publicação, por quantidade e resumo do conteúdo): cobrança existente (1), notificações financeiras (2), autorização de envio (1), subconta (1), pagador (1), autorizações por loja (2), configurações de pagamento das lojas (25), gateways da plataforma (2) e o pedido da cobrança de homologação (1) — todos idênticos. Tabela de operações vazia: nenhum cancelamento, estorno ou liberação registrado.
+
+Comportamento pedido na aprovação, coberto pelos testes já aprovados (não repetidos):
+- A liberação não altera pedido nem estoque: L07 (e L03, L05, L06 para os demais casos elegíveis).
+- A liberação não reabre nem reaprova pedido: L11 (pagamento tardio do boleto liberado nunca aprova o pedido), L12 (pedido pago por outro meio não é aprovado duas vezes), F06 (estorno concluído não cancela o pedido).
+- Outro meio de pagamento continua sujeito às regras próprias de situação do pedido: A03 (as reivindicações dos gateways existentes são o texto já aplicado mais somente a linha da trava Asaas — pedido já aprovado, fechado ou fora de "pendente" continua recusado), L04 e P01.
+- Um único boleto Asaas por pedido: L03 (reserva liberada não pode ser renovada, enviada nem reemitida).
+
+Verificações sem efeito: as duas funções respondem e recusam chamadas sem credencial (401). Nenhuma chamada ao Asaas, nenhuma cobrança, cancelamento ou estorno real, nenhum registro histórico reprocessado, Production desligado.
+
+Pendências registradas:
+- **Tela de liberação administrativa do Master**: fará parte da entrega consolidada das Fases 7, 9 e 10 (decisão do usuário em 28/12/2026). Até lá a liberação existe apenas como operação do backend.
+- Cancelamento e estorno pelo lojista permanecem desligados até autorização própria; o comportamento do estorno negado deve ser confirmado no primeiro estorno real em Sandbox.
+- Pré-requisitos anteriores continuam valendo (webhooks financeiros da subconta antes da primeira habilitação comercial; recuperação programada antes da liberação definitiva).

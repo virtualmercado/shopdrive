@@ -743,6 +743,13 @@
       "when": 1798415164787,
       "tag": "0105_master_financial_indicators_read_only",
       "breakpoints": true
+    },
+    {
+      "idx": 106,
+      "version": "7",
+      "when": 1798421908766,
+      "tag": "0106_asaas_phase644_charge_lifecycle",
+      "breakpoints": true
     }
   ]
 }

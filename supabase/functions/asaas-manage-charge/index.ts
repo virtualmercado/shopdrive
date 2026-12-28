@@ -1,6 +1,7 @@
 // Asaas Phase 6.3: entry point of the first controlled boleto issue (homologation store, Sandbox).
 // Proposal. Destination when authorized: supabase/functions/asaas-manage-charge/index.ts
 // Phase 6.4.3: requests with scope "merchant" go to the store owner's issue path (merchant.ts); everything else is unchanged.
+// Phase 6.4.4: merchant actions "cancel", "refund" and "check", and the Master scope "master" (release), go to lifecycle.ts.
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { corsHeaders } from "npm:@supabase/supabase-js@2/cors";
 import { asaasRequest, assertAsaasPhase2Environment, sanitizeAsaasError } from "../_shared/asaasClient.ts";
@@ -9,6 +10,8 @@ import { CHARGE_ASAAS_ACCOUNT, CHARGE_STORE, handleAsaasManageCharge, toMoney } 
 import { CHARGE_EXTERNAL_EXECUTION_ENABLED, CHARGE_RECONCILIATION_ONLY, CHARGE_SANDBOX_CONFIRMATION_BODY, CHARGE_SANDBOX_CONFIRMATION_ONLY,
   CHARGE_SANDBOX_CONFIRMATION_PATH, createChargeOperations, type ChargeRow } from "./operations.ts";
 import { createMerchantOperations, handleMerchantCharge, MERCHANT_CHARGE_EXECUTION_ENABLED } from "./merchant.ts";
+import { createLifecycleOperations, handleMasterRelease, handleMerchantLifecycle, MASTER_CHARGE_RELEASE_ENABLED, MERCHANT_CHARGE_CANCEL_EXECUTION_ENABLED,
+  MERCHANT_CHARGE_REFUND_EXECUTION_ENABLED } from "./lifecycle.ts";
 
 const json = (body: unknown, status: number) => new Response(JSON.stringify(body), {
   status, headers: { ...corsHeaders, "Content-Type": "application/json" },
@@ -116,6 +119,28 @@ Deno.serve(async (req) => {
     try { const raw: unknown = JSON.parse((await req.clone().text()).slice(0, 4_097)); peek = raw && typeof raw === "object" && !Array.isArray(raw) ? raw as Record<string, unknown> : null; }
     catch { peek = null; }
   }
+  // ---- Phase 6.4.4: Master release of closed charges. Database only; the caller must be a platform administrator. ----
+  if (peek?.scope === "master") {
+    const bearer = req.headers.get("Authorization")?.match(/^Bearer\s+(\S+)$/i)?.[1];
+    const claims = bearer ? await user.auth.getClaims(bearer).catch(() => null) : null;
+    const actor = claims && !claims.error ? claims.data?.claims?.sub ?? null : null;
+    if (typeof actor !== "string") return json({ ok: false, error: "not_authenticated" }, 401);
+    try {
+      const result = await handleMasterRelease(peek, actor, {
+        enabled: () => MASTER_CHARGE_RELEASE_ENABLED === true && sandbox,
+        isAdmin: async (id) => {
+          const { data, error } = await server.rpc("has_role", { _user_id: id, _role: "admin" });
+          return !error && data === true;
+        },
+        rpc: async (name, args) => {
+          const { data, error } = await server.rpc(name, args);
+          if (error || !data || typeof data !== "object" || Array.isArray(data)) throw new Error("ASAAS_DATABASE_ERROR");
+          return data as Record<string, unknown>;
+        },
+      });
+      return json(result.body, result.status);
+    } catch { return json({ ok: false, error: "internal_error" }, 500); }
+  }
   if (peek?.scope === "merchant") {
     const bearer = req.headers.get("Authorization")?.match(/^Bearer\s+(\S+)$/i)?.[1];
     const claims = bearer ? await user.auth.getClaims(bearer).catch(() => null) : null;
@@ -129,6 +154,65 @@ Deno.serve(async (req) => {
       if (error) throw fail();
       return data && data.status === "active" && data.asaas_account_id && data.encrypted_api_key && !data.creation_attempt_token ? data : null;
     };
+    // ---- Phase 6.4.4: cancellation, refund request and official follow-up of the store's own boleto. ----
+    if (typeof peek.action === "string" && ["cancel", "refund", "check"].includes(peek.action)) {
+      const cancelOpen = () => MERCHANT_CHARGE_CANCEL_EXECUTION_ENABLED === true && sandbox;
+      const refundOpen = () => MERCHANT_CHARGE_REFUND_EXECUTION_ENABLED === true && sandbox;
+      const PAYMENT_PATH = /^\/payments\/pay_[A-Za-z0-9_]{6,64}$/;
+      const runLifecycle = createLifecycleOperations({
+        cancelEnabled: cancelOpen,
+        refundEnabled: refundOpen,
+        accountId: async (store) => (await merchantAccount(store))?.id ?? null,
+        ownsOrder: async (store, orderId) => {
+          const { data, error } = await server.from("orders").select("id").eq("id", orderId).eq("store_owner_id", store).maybeSingle();
+          if (error) throw fail();
+          return !!data;
+        },
+        charge: async (store, orderId) => {
+          const { data, error } = await server.from("store_charges").select("id,reservation_state,status,asaas_payment_id")
+            .eq("store_id", store).eq("environment", "sandbox").eq("order_id", orderId).maybeSingle();
+          if (error) throw fail();
+          return data ? { id: data.id, state: data.reservation_state, status: data.status, paymentId: data.asaas_payment_id } : null;
+        },
+        openOperation: async (store, chargeId) => {
+          const { data, error } = await server.from("asaas_charge_operations").select("id,kind,state")
+            .eq("store_id", store).eq("environment", "sandbox").eq("store_charge_id", chargeId)
+            .in("state", ["claimed", "unknown", "requested", "processing"]).maybeSingle();
+          if (error) throw fail();
+          return data ? { id: data.id, kind: data.kind, state: data.state } : null;
+        },
+        rpc: async (name, args) => {
+          const { data, error } = await server.rpc(name, args);
+          if (error || !data || typeof data !== "object" || Array.isArray(data)) throw fail();
+          return data as Record<string, unknown>;
+        },
+        transport: async (store, method, path) => {
+          // Transport layer: official reads while either action is open; the DELETE only with cancellation open and only
+          // for the payment itself; the POST only with refund open and only for the boleto refund of that payment.
+          const read = method === "GET" && (PAYMENT_PATH.test(path) || /^\/payments\/pay_[A-Za-z0-9_]{6,64}\/refunds\?offset=[0-9]{1,6}&limit=[0-9]{1,3}$/.test(path));
+          const remove = method === "DELETE" && PAYMENT_PATH.test(path) && cancelOpen();
+          const refund = method === "POST" && /^\/payments\/pay_[A-Za-z0-9_]{6,64}\/bankSlip\/refund$/.test(path) && refundOpen();
+          if (!(cancelOpen() || refundOpen()) || !(read || remove || refund)) throw new Error("ASAAS_MERCHANT_LIFECYCLE_NOT_ENABLED");
+          const row = await merchantAccount(store);
+          const master = Deno.env.get("ASAAS_SUBACCOUNT_ENCRYPTION_KEY");
+          if (!row || typeof row.encrypted_api_key !== "string" || !master) throw Object.assign(new Error("ASAAS_CREDENTIAL_NOT_CONFIGURED"), { code: "ASAAS_CREDENTIAL_NOT_CONFIGURED", httpStatus: null });
+          let apiKey = "";
+          try {
+            apiKey = await decryptSubaccountApiKey(row.encrypted_api_key, master);
+            console.info(JSON.stringify({ event: "asaas_merchant_lifecycle_request", environment: "sandbox", method, endpoint: refund ? "/payments/bankSlip/refund" : path.includes("/refunds") ? "/payments/refunds" : "/payments" }));
+            return await asaasRequest({ environment: "sandbox", apiKey, method, path });
+          } catch (caught) {
+            const safe = sanitizeAsaasError(caught);
+            throw Object.assign(new Error(safe.code), safe);
+          } finally { apiKey = ""; }
+        },
+      });
+      const allowed = peek.action === "cancel" ? cancelOpen() : peek.action === "refund" ? refundOpen() : cancelOpen() || refundOpen();
+      try {
+        const result = await handleMerchantLifecycle(peek, actor, allowed ? runLifecycle : null);
+        return json(result.body, result.status);
+      } catch { return json({ ok: false, error: "internal_error" }, 500); }
+    }
     const payerRow = (row: Record<string, unknown> | null) => row ? { id: row.id as string, document: row.cpf_cnpj_normalized as string, reference: row.external_reference as string,
       token: row.attempt_token as string | null, state: row.reservation_state as string, sent: row.send_started_at !== null,
       leaseExpiresAt: row.lease_expires_at as string | null, providerId: row.asaas_customer_id as string | null, profileId: row.customer_profile_id as string | null } : null;

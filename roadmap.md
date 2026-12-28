@@ -3,7 +3,9 @@
 ## Asaas Fase 6.4.4 — Cancelamentos, estornos e liberação de reservas — 2026-12-28
 
 - [x] Proposta preparada (migration 0106, reversão, conferências, função de cobranças, bloco Boleto Asaas); testes: banco 60/60, função 18/18 + 46/46 + 32/32, tela 6/6, navegador 14/14, conferência prévia real 9/9. Relatório: `docs/asaas-phase644.md`.
-- [ ] Aplicar a migration 0106, implantar `asaas-webhook` e `asaas-manage-charge`, aplicar a tela e publicar — aguardando aprovação expressa dos hashes pelo usuário.
+- [x] Aprovada e implantada em 28/12/2026: migration 0106 (conferências 9/9 e 12/12), `asaas-webhook` e `asaas-manage-charge`, tela e publicação. Cancelamento, estorno e emissão desligados; liberação pelo Master ligada.
+- [ ] Tela de liberação administrativa do Master — parte da entrega consolidada das Fases 7, 9 e 10; aguardando autorização dessas fases.
+- [ ] Habilitar cancelamento e estorno pelo lojista — aguardando autorização própria do usuário.
 - [ ] Tela de Asaas no painel Master (liberação e revisões) — não existe; aguardando decisão do usuário.
 - [ ] Confirmar em Sandbox o comportamento do estorno de boleto negado — depende de autorização para chamadas ao Asaas.
 

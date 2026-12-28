@@ -327,6 +327,84 @@ export type Database = {
           },
         ]
       }
+      asaas_charge_operations: {
+        Row: {
+          actor_id: string
+          actor_role: string
+          attempt_token: string
+          charge_snapshot: NonNullable<Json>
+          concluded_at: string | null
+          created_at: string
+          environment: string
+          id: string
+          kind: string
+          order_id: string
+          outcome_code: string | null
+          payer_action_url: string | null
+          reason: string | null
+          send_started_at: string | null
+          state: string
+          store_asaas_account_id: string
+          store_charge_id: string
+          store_id: string
+          updated_at: string
+          value: number | null
+        }
+        ComputedFields: never
+        Insert: {
+          actor_id: string
+          actor_role: string
+          attempt_token?: string
+          charge_snapshot: NonNullable<Json>
+          concluded_at?: string | null
+          created_at?: string
+          environment: string
+          id?: string
+          kind: string
+          order_id: string
+          outcome_code?: string | null
+          payer_action_url?: string | null
+          reason?: string | null
+          send_started_at?: string | null
+          state: string
+          store_asaas_account_id: string
+          store_charge_id: string
+          store_id: string
+          updated_at?: string
+          value?: number | null
+        }
+        Update: {
+          actor_id?: string
+          actor_role?: string
+          attempt_token?: string
+          charge_snapshot?: NonNullable<Json>
+          concluded_at?: string | null
+          created_at?: string
+          environment?: string
+          id?: string
+          kind?: string
+          order_id?: string
+          outcome_code?: string | null
+          payer_action_url?: string | null
+          reason?: string | null
+          send_started_at?: string | null
+          state?: string
+          store_asaas_account_id?: string
+          store_charge_id?: string
+          store_id?: string
+          updated_at?: string
+          value?: number | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "asaas_charge_operations_store_charge_id_fkey"
+            columns: ["store_charge_id"]
+            isOneToOne: false
+            referencedRelation: "store_charges"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       asaas_charge_send_authorizations: {
         Row: {
           actor_id: string
@@ -9948,9 +10026,29 @@ export type Database = {
         Returns: string
       }
       _apply_asaas_financial_event: { Args: { p_event: string }; Returns: Json }
+      _asaas_charge_closed: {
+        Args: {
+          p_last_error_code: string
+          p_reservation_state: string
+          p_status: string
+        }
+        Returns: boolean
+      }
+      _asaas_charge_has_pending_events: {
+        Args: { p_charge_id: string }
+        Returns: boolean
+      }
       _asaas_charge_payload_verdict: {
         Args: { p_charge_id: string; p_payment: Json }
         Returns: string
+      }
+      _asaas_charge_release_verdict: {
+        Args: { p_charge_id: string }
+        Returns: string
+      }
+      _asaas_charge_released: {
+        Args: { p_charge_id: string }
+        Returns: boolean
       }
       _asaas_charge_transition_allowed: {
         Args: { p_new: string; p_old: string }
@@ -9980,6 +10078,10 @@ export type Database = {
       }
       _asaas_money: { Args: { p_value: string }; Returns: number }
       _asaas_order_binding_charge: {
+        Args: { p_order_id: string }
+        Returns: boolean
+      }
+      _asaas_order_gateway_locked: {
         Args: { p_order_id: string }
         Returns: boolean
       }
@@ -10352,6 +10454,10 @@ export type Database = {
         Args: { p_brand_account_id: string; p_store_profile_id: string }
         Returns: string
       }
+      admin_list_asaas_charge_lifecycle: {
+        Args: Record<PropertyKey, never>
+        Returns: Json
+      }
       admin_list_asaas_order_sync_reviews: {
         Args: Record<PropertyKey, never>
         Returns: Json
@@ -10444,6 +10550,10 @@ export type Database = {
           p_external_reference: string
           p_store_id: string
         }
+        Returns: Json
+      }
+      admin_release_asaas_order_charge: {
+        Args: { p_actor: string; p_charge_id: string; p_reason: string }
         Returns: Json
       }
       admin_restore_email_campaign: {
@@ -10647,6 +10757,17 @@ export type Database = {
       }
       backfill_store_onboarding_states: {
         Args: { p_limit?: number }
+        Returns: Json
+      }
+      begin_asaas_charge_operation: {
+        Args: {
+          p_account_id: string
+          p_actor: string
+          p_environment: string
+          p_kind: string
+          p_order_id: string
+          p_store_id: string
+        }
         Returns: Json
       }
       begin_asaas_charge_reconciliation: {
@@ -11556,6 +11677,20 @@ export type Database = {
         }
         Returns: Json
       }
+      record_asaas_charge_operation_result: {
+        Args: {
+          p_account_id: string
+          p_actor: string
+          p_attempt_token: string
+          p_environment: string
+          p_http_status: number
+          p_operation_id: string
+          p_payer_action_url: string
+          p_result: string
+          p_store_id: string
+        }
+        Returns: Json
+      }
       record_asaas_charge_rejected: {
         Args: {
           p_account_id: string
@@ -11851,6 +11986,17 @@ export type Database = {
       set_onboarding_business_context: {
         Args: { p_business_context: string; p_store_id: string }
         Returns: undefined
+      }
+      settle_asaas_charge_operation: {
+        Args: {
+          p_account_id: string
+          p_actor: string
+          p_environment: string
+          p_official: Json
+          p_operation_id: string
+          p_store_id: string
+        }
+        Returns: Json
       }
       show_limit: { Args: Record<PropertyKey, never>; Returns: number }
       show_trgm: { Args: { "": string }; Returns: string[] }

@@ -2,7 +2,11 @@
 export interface AsaasOrderChargeView {
   stage: string; value: string; dueDate: string; identificationField: string | null; bankSlipUrl: string | null; invoiceUrl: string | null;
   confirmedAt: string | null; settledAt: string | null; orderSync: string | null;
+  cancelledAt?: string | null; refundedAt?: string | null; released?: boolean; canCancel?: boolean; canRefund?: boolean;
+  operation?: AsaasOrderChargeOperation | null;
 }
+/** Last cancellation or refund request of the boleto. It is a request, never money: the stage above is the financial situation. */
+export interface AsaasOrderChargeOperation { kind: "cancel" | "refund"; state: string; at: string; payerUrl: string | null }
 export interface AsaasOrderBoletoView {
   available: boolean; eligibility?: string; canIssue?: boolean;
   order?: { number: string | null; total: string; customerName: string };
@@ -16,6 +20,7 @@ export const STAGE_LABEL: Record<string, string> = {
   verification_required: "Emissão em verificação",
   review_required: "Em análise pela ShopDrive",
   rejected: "Não emitido",
+  not_issued: "Não emitido",
   pending: "Aguardando pagamento",
   viewed: "Aguardando pagamento",
   overdue: "Vencido",
@@ -47,6 +52,63 @@ export const ISSUE_MESSAGE: Record<string, string> = {
   issuing: "A emissão já está em andamento.",
 };
 export const issueMessage = (state: unknown) => ISSUE_MESSAGE[String(state)] ?? "Não foi possível emitir o boleto agora. Tente novamente em instantes.";
+
+/** Requests still waiting for the provider: the boleto or the payment stays exactly as the stage says. */
+const OPEN_OPERATION = ["claimed", "unknown", "requested", "processing"];
+export const operationOpen = (operation: AsaasOrderChargeOperation | null | undefined) => !!operation && OPEN_OPERATION.includes(operation.state);
+/** What the merchant is told about the last request. Null when there is nothing to tell. */
+export function operationNotice(charge: AsaasOrderChargeView): string | null {
+  const op = charge.operation;
+  if (!op) return null;
+  if (op.kind === "cancel") {
+    if (["claimed", "unknown"].includes(op.state) && !["cancelled"].includes(charge.stage)) {
+      return "O cancelamento está em verificação. Enquanto o Asaas não confirmar, o boleto continua válido e pode ser pago.";
+    }
+    if (op.state === "refused" && ["pending", "viewed", "overdue"].includes(charge.stage)) return "O Asaas recusou o cancelamento. O boleto continua válido.";
+    if (op.state === "not_applied" && ["pending", "viewed", "overdue"].includes(charge.stage)) return "O cancelamento não foi concluído. O boleto continua válido.";
+    return null;
+  }
+  if (charge.stage === "refunded") return null;
+  if (["claimed", "unknown"].includes(op.state)) return "O pedido de estorno está em verificação. Nenhum valor foi devolvido até agora.";
+  if (op.state === "requested") return "Estorno solicitado. Envie o link abaixo ao comprador para que ele informe os dados da devolução. O valor ainda não foi devolvido.";
+  if (op.state === "processing") return "Estorno em processamento pelo Asaas. O valor ainda não foi devolvido.";
+  if (op.state === "denied") return "O Asaas negou o estorno. O pagamento continua confirmado.";
+  if (op.state === "refused") return "O Asaas recusou o pedido de estorno. O pagamento continua confirmado.";
+  if (op.state === "not_applied") return "O pedido de estorno não foi registrado no Asaas. O pagamento continua confirmado.";
+  return null;
+}
+/** What a closed boleto means for the order. Cancelling or refunding a boleto never cancels the order by itself. */
+export function closedNotice(charge: AsaasOrderChargeView): string | null {
+  if (!["cancelled", "refunded", "rejected", "not_issued"].includes(charge.stage)) return null;
+  const head = charge.stage === "cancelled" ? `Boleto cancelado${charge.cancelledAt ? ` em ${formatDay(charge.cancelledAt)}` : ""}. `
+    : charge.stage === "refunded" ? `Valor devolvido ao comprador${charge.refundedAt ? ` em ${formatDay(charge.refundedAt)}` : ""}. O pedido e o estoque não foram alterados. `
+    : "";
+  return head + (charge.released
+    ? "Este pedido foi liberado pela ShopDrive e pode receber por outro meio de pagamento."
+    : "Para receber este pedido por outro meio de pagamento, solicite a liberação à ShopDrive.");
+}
+
+/** Messages for the answers of cancellation, refund and follow-up. `ok` marks the answers shown as success. */
+export const LIFECYCLE_MESSAGE: Record<string, { ok: boolean; text: string }> = {
+  cancelled: { ok: true, text: "Boleto cancelado. O pedido não foi cancelado." },
+  charge_paid: { ok: false, text: "Este boleto já foi pago e não pode ser cancelado." },
+  not_cancellable: { ok: false, text: "Este boleto não pode ser cancelado na situação atual." },
+  cancel_verification_required: { ok: false, text: "O cancelamento está em verificação. O boleto continua válido até a confirmação do Asaas; use \"Atualizar situação\"." },
+  cancel_refused: { ok: false, text: "O Asaas recusou o cancelamento. O boleto continua válido." },
+  cancel_not_applied: { ok: false, text: "O cancelamento não foi concluído. O boleto continua válido." },
+  refund_requested: { ok: true, text: "Estorno solicitado. Envie o link ao comprador; o valor ainda não foi devolvido." },
+  refund_processing: { ok: true, text: "Estorno em processamento pelo Asaas. O valor ainda não foi devolvido." },
+  refunded: { ok: true, text: "Estorno concluído: o valor foi devolvido ao comprador." },
+  refund_denied: { ok: false, text: "O Asaas negou o estorno. O pagamento continua confirmado." },
+  refund_refused: { ok: false, text: "O Asaas recusou o pedido de estorno. O pagamento continua confirmado." },
+  refund_not_applied: { ok: false, text: "O pedido de estorno não foi registrado no Asaas. O pagamento continua confirmado." },
+  refund_verification_required: { ok: false, text: "O pedido de estorno está em verificação. Nenhum valor foi devolvido; use \"Atualizar situação\"." },
+  not_refundable: { ok: false, text: "O estorno só pode ser solicitado depois que o pagamento do boleto for liquidado." },
+  verification_unavailable: { ok: false, text: "Não foi possível consultar o Asaas agora. Nada foi alterado; tente novamente em instantes." },
+  checked: { ok: true, text: "Situação atualizada." },
+};
+export const lifecycleMessage = (state: unknown) => LIFECYCLE_MESSAGE[String(state)]
+  ?? { ok: false, text: "Não foi possível concluir agora. Nada foi alterado; tente novamente em instantes." };
 
 export const formatMoney = (value: string) => `R$ ${Number(value).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 export const formatDay = (iso: string) => { const [y, m, d] = iso.slice(0, 10).split("-"); return `${d}/${m}/${y}`; };
