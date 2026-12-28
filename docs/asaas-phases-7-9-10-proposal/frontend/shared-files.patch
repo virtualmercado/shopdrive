@@ -1,0 +1,86 @@
+--- a/src/App.tsx
++++ b/src/App.tsx
+@@ -29,6 +29,7 @@
+ import Shipping from "./pages/dashboard/Shipping";
+ import PaymentMethods from "./pages/dashboard/PaymentMethods";
+ import AsaasBaasActivation from "./pages/dashboard/AsaasBaasActivation";
++import Receivables from "./pages/dashboard/Receivables";
+ import Customers from "./pages/dashboard/Customers";
+ import CustomerDetail from "./pages/dashboard/CustomerDetail";
+ import CatalogPDF from "./pages/dashboard/CatalogPDF";
+@@ -75,6 +76,7 @@
+ import AdminAI from "./pages/admin/AdminAI";
+ import AdminSubscribers from "./pages/admin/AdminSubscribers";
+ import AdminInvoices from "./pages/admin/AdminInvoices";
++import AdminAsaas from "./pages/admin/AdminAsaas";
+ import AdminAutomations from "./pages/admin/AdminAutomations";
+ import AdminIntegrations from "./pages/admin/AdminIntegrations";
+ import AdminReports from "./pages/admin/AdminReports";
+@@ -139,6 +141,7 @@
+               <Route path="/gestor/assinantes" element={<AdminRoute><AdminSubscribers /></AdminRoute>} />
+               <Route path="/gestor/configuracao-lojas" element={<AdminRoute><AdminStoreOnboarding /></AdminRoute>} />
+               <Route path="/gestor/faturas" element={<AdminRoute><AdminInvoices /></AdminRoute>} />
++              <Route path="/gestor/asaas" element={<AdminRoute><AdminAsaas /></AdminRoute>} />
+               <Route path="/gestor/automacoes" element={<AdminRoute><AdminAutomations /></AdminRoute>} />
+               <Route path="/gestor/comunicacao" element={<AdminRoute><AdminCommunication /></AdminRoute>} />
+               <Route path="/gestor/templates-marca" element={<AdminRoute><AdminBrandTemplates /></AdminRoute>} />
+@@ -175,6 +178,7 @@
+               <Route path="/lojista/shipping" element={<MerchantRoute><Shipping /></MerchantRoute>} />
+               <Route path="/lojista/payment-methods" element={<MerchantRoute><PaymentMethods /></MerchantRoute>} />
+               <Route path="/lojista/payment-methods/asaas" element={<MerchantRoute><AsaasBaasActivation /></MerchantRoute>} />
++              <Route path="/lojista/contas-a-receber" element={<MerchantRoute><Receivables /></MerchantRoute>} />
+               <Route path="/lojista/catalog-pdf" element={<MerchantRoute><CatalogPDF /></MerchantRoute>} />
+               <Route path="/lojista/customize" element={<MerchantRoute><Customize /></MerchantRoute>} />
+               <Route path="/lojista/settings" element={<MerchantRoute><Settings /></MerchantRoute>} />
+--- a/src/components/layout/DashboardLayout.tsx
++++ b/src/components/layout/DashboardLayout.tsx
+@@ -25,11 +25,13 @@
+   Loader2,
+   AlertTriangle,
+   Network,
++  Receipt,
+ } from "lucide-react";
+ import { useMinhaRedeMenuVisible } from "@/hooks/useBrandNetwork";
+ import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
+ import { Button } from "@/components/ui/button";
+ import { cn } from "@/lib/utils";
++import { useAsaasReceivablesAccess } from "@/hooks/useAsaasReceivablesAccess";
+ import { useAuth } from "@/hooks/useAuth";
+ import { supabase } from "@/integrations/supabase/client";
+ import { toast } from "sonner";
+@@ -336,6 +338,7 @@
+   };
+ 
+   const showMinhaRede = useMinhaRedeMenuVisible();
++  const showReceivables = useAsaasReceivablesAccess();
+   const menuItems = [
+     { icon: LayoutDashboard, label: "Dashboard", path: "/lojista" },
+     { icon: Package, label: "Produtos", path: "/lojista/products" },
+@@ -343,6 +346,7 @@
+     { icon: Users, label: "Clientes", path: "/lojista/customers" },
+     { icon: Truck, label: "Editar Frete", path: "/lojista/shipping" },
+     { icon: CreditCard, label: "Gateway de Pagamento", path: "/lojista/payment-methods" },
++    ...(showReceivables ? [{ icon: Receipt, label: "Contas a Receber", path: "/lojista/contas-a-receber" }] : []),
+     { icon: FileText, label: "Catálogo PDF", path: "/lojista/catalog-pdf" },
+     { icon: Store, label: "Minha Loja", path: "/lojista/store" },
+     { icon: Palette, label: "Personalizar", path: "/lojista/customize" },
+--- a/src/components/layout/AdminLayout.tsx
++++ b/src/components/layout/AdminLayout.tsx
+@@ -19,7 +19,8 @@
+   Megaphone,
+   LayoutTemplate,
+   ClipboardCheck,
+-  Settings
++  Settings,
++  Landmark,
+ } from "lucide-react";
+ import sdLogo from "@/assets/logo-header-menu-sd.png";
+ import { Link, useLocation, useNavigate } from "react-router-dom";
+@@ -49,6 +50,7 @@
+     { icon: LayoutTemplate, label: "Templates por Marca", path: "/gestor/templates-marca" },
+     { icon: Megaphone, label: "Comunicação", path: "/gestor/comunicacao" },
+     { icon: LinkIcon, label: "Integrações", path: "/gestor/integracoes" },
++    { icon: Landmark, label: "Asaas BaaS", path: "/gestor/asaas" },
+     { icon: Layers, label: "Gerenciador CMS", path: "/gestor/cms" },
+     { icon: Image, label: "Biblioteca de Mídia", path: "/gestor/biblioteca-midia" },
+     { icon: BarChart3, label: "Relatórios", path: "/gestor/relatorios" },
