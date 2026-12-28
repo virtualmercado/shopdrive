@@ -45,9 +45,12 @@ export const AsaasBoletoShareButton = ({ orderId, compact = false }: { orderId: 
         {loading ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <MessageSquare className="h-4 w-4 mr-2 text-green-600" />}
         {compact ? "WhatsApp" : "Compartilhar boleto pelo WhatsApp"}
       </Button>
-      <WhatsAppOrderModal open={!!share} onOpenChange={(next) => !next && setShare(null)} order={share?.order ?? null} storeName={share?.storeName}
-        messageOverride={share?.message ?? null}
-        description={`Envie o boleto do pedido ${share?.order.order_number ?? ""} ao comprador pelo WhatsApp. Nada é enviado automaticamente.`} />
+      {/* Mounted only for a boleto that was just read again: each sharing starts with its own message, never a previous one. */}
+      {share && (
+        <WhatsAppOrderModal open onOpenChange={(next) => !next && setShare(null)} order={share.order} storeName={share.storeName}
+          messageOverride={share.message}
+          description={`Envie o boleto do pedido ${share.order.order_number ?? ""} ao comprador pelo WhatsApp. Nada é enviado automaticamente.`} />
+      )}
     </>
   );
 };

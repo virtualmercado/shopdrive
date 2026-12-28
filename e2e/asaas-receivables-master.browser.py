@@ -131,7 +131,8 @@ function receivables(a){
   const base=rowsAll.filter(r=>(!a.p_from||r.dueDate>=a.p_from)&&(!a.p_to||r.dueDate<=a.p_to)&&(!a.p_search||(r.orderNumber+' '+r.customerName).toLowerCase().includes(a.p_search.toLowerCase())));
   const ind={};for(const k of ['pending','overdue','confirmed','settled','cancelled','refunded','in_progress']){const s=base.filter(r=>r.bucket===k);ind[k]={count:s.length,amount:s.reduce((t,r)=>t+Number(r.value),0).toFixed(2)};}
   const f=base.filter(r=>!a.p_status||r.bucket===a.p_status);const page=a.p_page||1;
-  return {available:true,state:'listed',page,pageSize:50,indicators:ind,total:{count:f.length,amount:f.reduce((t,r)=>t+Number(r.value),0).toFixed(2)},rows:f.slice((page-1)*50,page*50)};}
+  const hist=cfg.receivables==='history';
+  return {available:true,state:'listed',mode:hist?'history':'full',page,pageSize:50,indicators:ind,total:{count:f.length,amount:f.reduce((t,r)=>t+Number(r.value),0).toFixed(2)},rows:f.slice((page-1)*50,page*50).map(r=>hist?{...r,canCancel:false,canRefund:false,canShare:false}:r)};}
 function adminCharges(a){const f=charges.filter(c=>a.p_view==='releasable'?c.canRelease:a.p_view==='released'?!!c.release:a.p_view==='paid'?['confirmed','settled'].includes(c.stage):true)
   .filter(c=>!a.p_search||(c.storeName+' '+c.orderNumber).toLowerCase().includes(a.p_search.toLowerCase()));
   return {state:'listed',page:a.p_page||1,pageSize:50,total:f.length,rows:JSON.parse(JSON.stringify(f))};}
@@ -139,7 +140,7 @@ export const supabase={from:builder,
   rpc:async(name,args)=>{window.__log.push({kind:'rpc',name,args});
     if(name==='get_my_asaas_receivables_access')return {data:cfg.receivables!=='unavailable',error:null};
     if(name==='get_my_asaas_receivables')return cfg.receivables==='error'?{data:null,error:{message:'synthetic failure'}}:{data:receivables(args),error:null};
-    if(name==='get_my_asaas_order_charge')return {data:JSON.parse(JSON.stringify(views[args.p_order_id]??{available:false})),error:null};
+    if(name==='get_my_asaas_order_charge')return {data:cfg.receivables==='history'?{available:false}:JSON.parse(JSON.stringify(views[args.p_order_id]??{available:false})),error:null};
     if(name==='admin_get_asaas_baas_overview')return cfg.master==='error'?{data:null,error:{message:'synthetic failure'}}:{data:JSON.parse(JSON.stringify(overview)),error:null};
     if(name==='admin_list_asaas_charges')return cfg.master==='error'?{data:null,error:{message:'synthetic failure'}}:{data:adminCharges(args),error:null};
     return {data:null,error:null};},
@@ -169,10 +170,11 @@ async def stamped_main(context):
 async def calls(page, kind, name=None):
     return [e for e in await page.evaluate("window.__log") if e["kind"] == kind and (name is None or e["name"] == name)]
 
-async def new_page(browser, viewport, cfg=None):
+async def new_page(browser, viewport, cfg=None, real_layout=False):
     context = await browser.new_context(viewport=viewport)
     overrides = {"/src/main.tsx": await stamped_main(context), "/src/contexts/AuthContext.tsx": AUTH, "/src/integrations/supabase/client.ts": FAKE,
                  "/src/components/layout/DashboardLayout.tsx": LAYOUT, "/src/components/layout/AdminLayout.tsx": LAYOUT}
+    if real_layout: del overrides["/src/components/layout/DashboardLayout.tsx"]
     blocked = []
     async def intercept(route):
         r = route.request
@@ -183,11 +185,16 @@ async def new_page(browser, viewport, cfg=None):
             await route.fulfill(content_type="application/javascript", body=overrides[path]); return
         await route.fulfill(response=await context.request.get(r.url))
     await context.route("**/*", intercept)
-    await context.add_init_script("window.__cfg = " + json.dumps(cfg or {}) + "; window.open = (u) => { (window.__opened = window.__opened || []).push(String(u)); return null; };")
+    await context.add_init_script("window.__cfg = " + json.dumps(cfg or {}) + "; window.open = (u) => { (window.__opened = window.__opened || []).push(String(u)); return null; };"
+        # Records whether the message field of the WhatsApp window was ever in the page while empty.
+        " window.__emptyShare = false; new MutationObserver(() => { const f = document.querySelector('[role=dialog] textarea'); if (f && f.value === '') window.__emptyShare = true; })"
+        ".observe(document, {childList: true, subtree: true});")
     page = await context.new_page()
     errors = []
     page.on("pageerror", lambda e: errors.append(str(e)))
     return context, page, blocked, errors
+
+async def shot_to(page, name): await page.screenshot(path=str(OUT / f"{name}.png"))
 
 async def scenario(browser, label, viewport):
     mobile = viewport["width"] < 768
@@ -253,11 +260,10 @@ async def scenario(browser, label, viewport):
         await item("#000501").get_by_role("button", name=share_name).click()
         modal = page.get_by_role("dialog").filter(has_text="Enviar por WhatsApp")
         await expect(modal.get_by_text("Nada é enviado automaticamente.")).to_be_visible()
-        message = await modal.get_by_label("Mensagem").input_value()
         expected = "\n".join(["*Loja Fixture*", "Boleto do pedido #000501", "", "Valor: R$ 140,00", "Vencimento: 10/01/2027", "", "Link do boleto:", LINK, "",
                               "Linha digitável:", "23793.38128 60000.000123 45678.901234 5 67890123456789"])
-        assert message == expected, message
-        assert "Cliente" not in message and "@" not in message, "no buyer data in the message"
+        await expect(modal.get_by_label("Mensagem")).to_have_value(expected)
+        assert "Cliente" not in expected and "@" not in expected, "no buyer data in the message"
         await expect(modal.get_by_label("WhatsApp")).to_have_value(PHONE)
         assert await page.evaluate("window.__opened.length") == 0 and not await calls(page, "function"), "nothing is sent before the merchant acts"
         await page.wait_for_function("() => document.getAnimations().every(a => a.playState !== 'running')"); await shot("2_share")
@@ -298,7 +304,10 @@ async def scenario(browser, label, viewport):
         block = dlg.get_by_test_id("asaas-order-boleto")
         await block.get_by_role("button", name=share_name).click()
         modal = page.get_by_role("dialog").filter(has_text="Enviar por WhatsApp")
-        assert await modal.get_by_label("Mensagem").input_value() == expected
+        await expect(modal.get_by_label("Mensagem")).to_have_value(expected)
+        await expect(modal.get_by_label("WhatsApp")).to_have_value(PHONE)
+        # The window opens already holding the boleto message: it is never shown empty, not even for one frame.
+        assert await page.evaluate("window.__emptyShare") is False, "the sharing window appeared with an empty message"
         await modal.get_by_role("button", name="Cancelar").click(); await expect(modal).to_be_hidden()
         await dlg.get_by_role("button", name="Close").click(); await expect(dlg).to_be_hidden()
         await page.locator("div.p-4").filter(has_text="Pedido #000505").get_by_role("button", name="Ver").click()
@@ -399,6 +408,54 @@ async def scenario(browser, label, viewport):
         finally:
             await context.close()
     ok(f"{label}: a store without the section, a failed reading and a failed Master reading show a clear state and no numbers")
+
+    # ---------------- History only: no issue authorization, earlier charges ----------------
+    context, page, blocked, errors = await new_page(browser, viewport, {"receivables": "history"})
+    try:
+        await page.goto(f"{ORIGIN}/lojista/contas-a-receber", wait_until="domcontentloaded")
+        items = page.get_by_test_id("asaas-receivables-card" if mobile else "asaas-receivables-row")
+        await expect(items).to_have_count(50, timeout=30_000)
+        await expect(page.get_by_test_id("asaas-receivables-history-only")).to_contain_text("A emissão de boletos Asaas não está habilitada para esta loja.")
+        await expect(page.get_by_test_id("asaas-receivables-indicator-pending")).to_contain_text("R$ 150,00")
+        await expect(page.get_by_test_id("asaas-receivables-total")).to_contain_text("Total geral: 53 boletos · R$ 712,00 emitidos")
+        for text in ("Cliente Fictício", "R$ 140,00", "10/01/2027", "Aguardando pagamento"): await expect(items.filter(has_text="#000501")).to_contain_text(text)
+        box = page.get_by_test_id("asaas-receivables")
+        for name in ("Compartilhar boleto pelo WhatsApp", "Ver boleto", "Cancelar boleto", "Solicitar estorno", "Emitir boleto Asaas"):
+            await expect(box.get_by_role("button", name=name)).to_have_count(0)
+        await page.get_by_test_id("asaas-receivables-indicator-cancelled").click()
+        await expect(items).to_have_count(1); await expect(items).to_contain_text("#000505")
+        assert not await calls(page, "function") and not await calls(page, "write") and not await calls(page, "rpc", "get_my_asaas_order_charge") and not errors, errors
+        assert await page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1"), "the page fits its width"
+        await shot_to(page, f"{label}_5_history")
+    finally:
+        await context.close()
+    ok(f"{label}: a store without issue authorization but with earlier boletos consults its list, indicators, total and filters, with a notice and no boleto action at all")
+
+    # ---------------- Merchant menu (the real dashboard layout) ----------------
+    for cfg, visible in (({}, True), ({"receivables": "history"}, True), ({"receivables": "unavailable"}, False)):
+        context, page, blocked, errors = await new_page(browser, viewport, cfg, real_layout=True)
+        try:
+            await page.goto(f"{ORIGIN}/lojista/orders", wait_until="domcontentloaded")
+            nav = page.locator("aside nav")
+            await expect(page.get_by_text("Pedido #000501")).to_be_visible(timeout=30_000)
+            if mobile: await page.locator("button.fixed.top-4.left-4").click()
+            await expect(nav.get_by_role("link", name="Gateway de Pagamento")).to_be_visible()
+            link = nav.get_by_role("link", name="Contas a Receber")
+            if not visible:
+                assert await calls(page, "rpc", "get_my_asaas_receivables_access"), "the menu asked the server"
+                await expect(link).to_have_count(0)
+                continue
+            await expect(link).to_be_visible()
+            if cfg == {}: await shot_to(page, f"{label}_6_menu")
+            await link.click()
+            await expect(page.get_by_test_id("asaas-receivables").get_by_role("heading", name="Contas a Receber")).to_be_visible()
+            assert page.url.endswith("/lojista/contas-a-receber"), page.url
+            await expect(page.get_by_test_id("asaas-receivables-total")).to_contain_text("Total geral: 53 boletos")
+            await expect(page.get_by_test_id("asaas-receivables-history-only")).to_have_count(1 if cfg else 0)
+            assert not await calls(page, "function") and not await calls(page, "write"), "the menu and the page write nothing"
+        finally:
+            await context.close()
+    ok(f"{label}: the merchant menu shows Contas a Receber for an authorized store and for a store with earlier boletos, opens the page, and hides it for a store with neither")
 
 async def main():
     async with async_playwright() as p:

@@ -51,8 +51,9 @@ export function WhatsAppOrderModal({
 }: WhatsAppOrderModalProps) {
   const { storeId, client: supabase } = useMerchantStore();
   const isMobile = useIsMobile();
-  const [phone, setPhone] = useState("");
-  const [message, setMessage] = useState("");
+  // A ready message (boleto) is shown from the first render: the window never appears with an empty message to send.
+  const [phone, setPhone] = useState(() => (messageOverride != null ? order?.customer_phone ?? "" : ""));
+  const [message, setMessage] = useState(() => messageOverride ?? "");
   const [loadingItems, setLoadingItems] = useState(false);
 
   useEffect(() => {

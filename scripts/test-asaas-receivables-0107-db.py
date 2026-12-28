@@ -34,6 +34,12 @@ def anon(q): return run('authenticator', "SET ROLE anon; " + q)
 def others(): return su(f"SELECT md5(string_agg(p.oid::regprocedure::text || md5(p.prosrc) || coalesce(p.proacl::text, ''), ',' ORDER BY p.oid::regprocedure::text)) FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname NOT IN ({NEW});")
 def number(o): return su(f"SELECT order_number FROM public.orders WHERE id = '{o}';")
 def stage(c): return su(f"SELECT public._asaas_charge_stage(reservation_state, status, last_error_code) FROM {T} WHERE id = '{c}';")
+def try_issue():
+    """A new Asaas boleto reservation for a new order of SHOP: returns the answer state (or 'refused') and whether a charge was created."""
+    n = su(f"SELECT count(*) FROM {T} WHERE store_id = '{SHOP}';"); o = s.shop_order(total='33.00')
+    pr = svc(f"SELECT public.reserve_asaas_charge({L.SC},'{L.CUST[0]}','{o}',current_date + 7);")
+    state = (json.loads(h.last(pr)) or {}).get('state') if pr.returncode == 0 else 'refused'
+    return o, state, su(f"SELECT count(*) FROM {T} WHERE store_id = '{SHOP}';") != n
 def rows_all(**k):
     out, page = [], 1
     while True:
@@ -81,10 +87,15 @@ def main():
     pr = h.runtext(PG, text); assert pr.returncode == 0, pr.stderr
 
     # ---------------- R. Merchant receivables (Phase 7) and sharing eligibility (Phase 9) ----------------
-    closed = recv()
+    closed = recv(OTHER)
     denied = [anon(recv_q()), anon("SELECT public.get_my_asaas_receivables_access();"), svc(recv_q()), s.merchant("SELECT public._asaas_charge_stage('linked','pending',NULL);")]
-    record(closed == {'available': False} and access() == 'f' and all(p.returncode != 0 for p in denied),
-           'R01 without the individual authorization the section does not exist; visitors and the backend credential cannot execute the readings', (closed, [p.returncode for p in denied]))
+    record(closed == {'available': False} and access(OTHER) == 'f' and all(p.returncode != 0 for p in denied),
+           'R01 a store without the individual authorization and without any Asaas charge has no section; visitors and the backend credential cannot execute the readings', (closed, [p.returncode for p in denied]))
+    hist = recv(); hrows = {r['orderId']: r for r in hist.get('rows', [])}
+    record(access() == 't' and hist.get('available') is True and hist.get('mode') == 'history' and set(hrows) == {o0} and hist['total'] == {'count': 1, 'amount': '25.00'}
+           and hist['indicators']['pending'] == {'count': 1, 'amount': '25.00'}
+           and (hrows[o0]['canCancel'], hrows[o0]['canRefund'], hrows[o0]['canShare']) == (False, False, False) and L.view(o0) == {'available': False},
+           'R01b a store without the authorization but with an earlier Asaas charge consults its own charges: history only, no cancellation, refund or sharing, and the order panel stays closed', (hist.get('mode'), hist.get('total')))
     h.adm(f"SELECT public.admin_set_asaas_merchant_charge_issue('{SHOP}', true);")
     made = {'pending': (o0, c0)}
     o, c, pay = L.shop_linked('30.00'); r = L.event('PAYMENT_OVERDUE', pay, 'OVERDUE'); made['overdue'] = (o, c)
@@ -105,7 +116,7 @@ def main():
     before_read = su(g.p2.DATA)
     v = recv(); ind = v['indicators']; rows = {r['orderId']: r for r in v['rows']}
     expect = {'pending': '25.00', 'overdue': '30.00', 'confirmed': '40.00', 'settled': '25.00', 'cancelled': '25.00', 'refunded': '25.00', 'in_progress': '50.00'}
-    record(v['available'] is True and v['state'] == 'listed' and all(ind[k] == {'count': 1, 'amount': a} for k, a in expect.items())
+    record(v['available'] is True and v['state'] == 'listed' and v['mode'] == 'full' and all(ind[k] == {'count': 1, 'amount': a} for k, a in expect.items())
            and sum(x['count'] for x in ind.values()) == v['total']['count'] == 7 and v['total']['amount'] == '220.00'
            and all(rows[o]['bucket'] == k for k, (o, _) in made.items()),
            'R02 pending, overdue, confirmed, settled, cancelled and refunded: each charge counts in exactly one indicator, and the indicators add up to the grand total', (ind, v['total']))
@@ -142,7 +153,18 @@ def main():
            'R08 another authorized store sees none of these charges, totals or indicators, even searching the order number; the reading accepts no store identifier', ov.get('total'))
     h.adm(f"SELECT public.admin_set_asaas_merchant_charge_issue('{OTHER}', false);")
     record(recv(OTHER) == {'available': False} and access(OTHER) == 'f',
-           'R09 withdrawing the individual authorization closes the section immediately')
+           'R09 withdrawing the authorization of a store that never had an Asaas charge closes its section immediately')
+    full = recv(); h.adm(f"SELECT public.admin_set_asaas_merchant_charge_issue('{SHOP}', false);")
+    kept = recv(); mine_h = rows_all(); new_o, issue_state, created = try_issue()
+    foreign = recv(OTHER)
+    record(access() == 't' and kept['mode'] == 'history' and kept['indicators'] == full['indicators'] and kept['total'] == full['total']
+           and [r['orderId'] for r in kept['rows']] == [r['orderId'] for r in full['rows']]
+           and not any(r['canCancel'] or r['canRefund'] or r['canShare'] for r in mine_h) and len(mine_h) == full['total']['count']
+           and issue_state != 'reserved' and not created and L.view(new_o) == {'available': False} and L.view(made['pending'][0]) == {'available': False}
+           and foreign == {'available': False},
+           'R10 withdrawing the authorization of a store with Asaas charges keeps its whole financial history (same list, indicators and total) for consultation only; '
+           'a new boleto is refused, no charge is created, the order panel stays closed and another store still sees nothing', (kept.get('mode'), issue_state, created))
+    h.adm(f"SELECT public.admin_set_asaas_merchant_charge_issue('{SHOP}', true);")
 
     # ---------------- M. Master management (Phase 10) ----------------
     denied = [s.merchant("SELECT public.admin_get_asaas_baas_overview();"), s.merchant(charges_q()), anon("SELECT public.admin_get_asaas_baas_overview();"),
@@ -195,8 +217,9 @@ def main():
            and all(not x['homologation'] or x['storeId'] == STORE for x in allc),
            'M08 charges of the homologation store are marked and never releasable', len(hom))
     h.adm(f"SELECT public.admin_set_asaas_merchant_charge_issue('{SHOP}', false);")
-    record(overview()['summary']['authorizedStores'] == 0 and recv() == {'available': False},
-           'M09 with every store authorization off the overview reports none and the merchant section is closed')
+    last = recv()
+    record(overview()['summary']['authorizedStores'] == 0 and last['mode'] == 'history' and last['total']['count'] >= 54 and recv(OTHER) == {'available': False},
+           'M09 with every store authorization off the overview reports none; the store with charges keeps only its history and the store without charges has no section')
 
     total = len(h.RESULTS); ok = sum(1 for x, _ in h.RESULTS if x)
     print(f'\n{ok}/{total} checks passed'); sys.exit(0 if ok == total else 1)

@@ -6,9 +6,12 @@ export interface ReceivableRow {
   cancelledAt: string | null; refundedAt: string | null; orderSync: string | null; released: boolean; operationOpen: boolean;
   canCancel: boolean; canRefund: boolean; canShare: boolean;
 }
+export type ReceivablesMode = "full" | "history";
 export interface ReceivableTotal { count: number; amount: string }
 export interface ReceivablesView {
   available: boolean; state?: string; page?: number; pageSize?: number;
+  /** "full": store authorized to issue. "history": no issue authorization, consultation of earlier charges only. */
+  mode?: ReceivablesMode;
   indicators?: Record<ReceivableBucket, ReceivableTotal>; total?: ReceivableTotal; rows?: ReceivableRow[];
 }
 
@@ -37,10 +40,15 @@ const ZERO: ReceivableTotal = { count: 0, amount: "0.00" };
 export function parseReceivables(data: unknown): ReceivablesView {
   if (!data || typeof data !== "object" || Array.isArray(data) || (data as any).available !== true) return { available: false };
   const view = data as ReceivablesView;
-  if (view.state !== "listed") return { available: true, state: view.state ?? "invalid_filter", rows: [], total: ZERO, indicators: undefined };
+  // Fail closed: only an explicit "full" offers actions; anything else is consultation of the history.
+  const mode: ReceivablesMode = (view as any).mode === "full" ? "full" : "history";
+  if (view.state !== "listed") return { available: true, state: view.state ?? "invalid_filter", mode, rows: [], total: ZERO, indicators: undefined };
   const indicators = Object.fromEntries(BUCKETS.map((key) => [key, { ...ZERO, ...((view.indicators as any)?.[key] ?? {}) }])) as Record<ReceivableBucket, ReceivableTotal>;
-  return { ...view, indicators, total: { ...ZERO, ...(view.total ?? {}) }, rows: Array.isArray(view.rows) ? view.rows : [] };
+  const rows = (Array.isArray(view.rows) ? view.rows : []).map((row) => (mode === "full" ? row : { ...row, canCancel: false, canRefund: false, canShare: false }));
+  return { ...view, mode, indicators, total: { ...ZERO, ...(view.total ?? {}) }, rows };
 }
+export const HISTORY_ONLY_NOTICE =
+  "A emissão de boletos Asaas não está habilitada para esta loja. Você continua consultando os boletos já emitidos; emitir, cancelar, estornar e compartilhar não estão disponíveis.";
 
 const day = (iso: string) => { const [y, m, d] = iso.slice(0, 10).split("-"); return `${d}/${m}/${y}`; };
 /** Payment confirmation shown in the list. */

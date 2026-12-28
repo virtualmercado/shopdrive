@@ -16,6 +16,19 @@ describe("Contas a Receber: presentation rules", () => {
     expect(view.rows).toEqual([]);
     expect(parseReceivables({ available: true, state: "invalid_filter" }).rows).toEqual([]);
   });
+  it("offers boleto actions only when the server says the store is authorized; otherwise it is consultation of the history", () => {
+    const row = { orderId: "o1", canCancel: true, canRefund: true, canShare: true };
+    const base = { available: true, state: "listed", rows: [row], total: { count: 1, amount: "25.00" } };
+    const full = parseReceivables({ ...base, mode: "full" });
+    expect(full.mode).toBe("full");
+    expect(full.rows?.[0]).toMatchObject({ canCancel: true, canRefund: true, canShare: true });
+    for (const mode of ["history", undefined, "FULL", true]) {
+      const view = parseReceivables({ ...base, mode });
+      expect(view.mode).toBe("history");
+      expect(view.rows?.[0]).toMatchObject({ orderId: "o1", canCancel: false, canRefund: false, canShare: false });
+      expect(view.total).toEqual({ count: 1, amount: "25.00" });
+    }
+  });
   it("accepts only known filters from the address", () => {
     expect(receivableStatus("overdue")).toBe("overdue");
     expect(receivableStatus("paid")).toBeNull();

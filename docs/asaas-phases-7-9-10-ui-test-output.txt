@@ -1,0 +1,60 @@
+patching file src/App.tsx
+patching file src/components/layout/DashboardLayout.tsx
+patching file src/components/layout/AdminLayout.tsx
+== screen rules (unit) ==
+(!) Your Vite config uses features that are unsupported by `configLoader: 'native'`, which is planned to become the default in a future major version of Vite:
+  - `__dirname` (vite.config.ts:15:25). Use `import.meta.dirname` instead
+Set `VITE_CONFIG_NATIVE_IGNORE_WARNING=true` to suppress this warning.
+2:19:54 AM [vite] warning: `optimizeDeps.esbuildOptions` option was specified by "vite:react-swc" plugin. This option is deprecated, please use `optimizeDeps.rolldownOptions` instead.
+
+[1m[30m[46m RUN [49m[39m[22m [36mv4.1.10 [39m[90m/tmp/asaas-receivables-ui-COPY[39m
+
+ [32m✓[39m src/lib/asaasOrderBoleto.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 123[2mms[22m[39m
+ [32m✓[39m docs/asaas-phase644-proposal/frontend/src/lib/asaasOrderBoleto.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 140[2mms[22m[39m
+ [32m✓[39m docs/asaas-phases-7-9-10-proposal/frontend/src/lib/asaasBoletoShare.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 120[2mms[22m[39m
+ [32m✓[39m docs/asaas-phase642-643-proposal/frontend/src/lib/asaasOrderBoleto.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 25[2mms[22m[39m
+ [32m✓[39m src/lib/asaasMasterManagement.test.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 4[2mms[22m[39m
+ [32m✓[39m src/lib/asaasReceivables.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 5[2mms[22m[39m
+ [32m✓[39m src/lib/asaasBoletoShare.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 19[2mms[22m[39m
+ [32m✓[39m docs/asaas-phases-7-9-10-proposal/frontend/src/lib/asaasMasterManagement.test.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 30[2mms[22m[39m
+ [32m✓[39m docs/asaas-phases-7-9-10-proposal/frontend/src/lib/asaasReceivables.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 36[2mms[22m[39m
+
+[2m Test Files [22m [1m[32m9 passed[39m[22m[90m (9)[39m
+[2m      Tests [22m [1m[32m50 passed[39m[22m[90m (50)[39m
+[2m   Start at [22m 02:19:54
+[2m   Duration [22m 3.06s[2m (transform 346ms, setup 0ms, import 708ms, tests 502ms, environment 2ms)[22m
+
+== type check of the app with the proposed screens ==
+typecheck: no errors
+== browser, desktop and mobile ==
+Skipping host requirements validation logic because `PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS` env variable is set.
+ok   desktop: six indicators, each situation once, and the grand total of every charge
+ok   desktop: 50 charges per page with order, buyer, amount, due date, situation, confirmation and settlement; page 2 holds the rest
+ok   desktop: filters by situation, search and due-date period reach the server; the indicators keep the whole period; an inverted period is not sent
+ok   desktop: the merchant shares the boleto through the existing WhatsApp window: store, order, amount, due date, official link and digitable line, and nothing is sent automatically
+ok   desktop: a boleto cancelled after the list was loaded is refused at the moment of sharing
+ok   desktop: the actions are the existing boleto block of the order (no second charge system); a cancelled boleto offers no cancellation, sharing or new boleto
+ok   desktop: the order detail shares the same message, and a cancelled boleto has no sharing
+ok   desktop: Master overview, subaccounts, notification state per subaccount and per-store issue authorization, every one disabled and unchangeable
+ok   desktop: pending events without contents and with no recovery trigger; charges with financial situation, divergences and release verdict; only proven closed charges offer the release
+ok   desktop: administrative release with confirmation and mandatory reason through the existing backend function; a refusal by the server is shown as refused; the audited release appears with its reason
+ok   desktop: every outside request was aborted, none of them a write or a backend, Asaas or WhatsApp call, and no page error
+ok   desktop: a store without the section, a failed reading and a failed Master reading show a clear state and no numbers
+ok   desktop: a store without issue authorization but with earlier boletos consults its list, indicators, total and filters, with a notice and no boleto action at all
+ok   desktop: the merchant menu shows Contas a Receber for an authorized store and for a store with earlier boletos, opens the page, and hides it for a store with neither
+ok   mobile: six indicators, each situation once, and the grand total of every charge
+ok   mobile: 50 charges per page with order, buyer, amount, due date, situation, confirmation and settlement; page 2 holds the rest
+ok   mobile: filters by situation, search and due-date period reach the server; the indicators keep the whole period; an inverted period is not sent
+ok   mobile: the merchant shares the boleto through the existing WhatsApp window: store, order, amount, due date, official link and digitable line, and nothing is sent automatically
+ok   mobile: a boleto cancelled after the list was loaded is refused at the moment of sharing
+ok   mobile: the actions are the existing boleto block of the order (no second charge system); a cancelled boleto offers no cancellation, sharing or new boleto
+ok   mobile: the order detail shares the same message, and a cancelled boleto has no sharing
+ok   mobile: Master overview, subaccounts, notification state per subaccount and per-store issue authorization, every one disabled and unchangeable
+ok   mobile: pending events without contents and with no recovery trigger; charges with financial situation, divergences and release verdict; only proven closed charges offer the release
+ok   mobile: administrative release with confirmation and mandatory reason through the existing backend function; a refusal by the server is shown as refused; the audited release appears with its reason
+ok   mobile: every outside request was aborted, none of them a write or a backend, Asaas or WhatsApp call, and no page error
+ok   mobile: a store without the section, a failed reading and a failed Master reading show a clear state and no numbers
+ok   mobile: a store without issue authorization but with earlier boletos consults its list, indicators, total and filters, with a notice and no boleto action at all
+ok   mobile: the merchant menu shows Contas a Receber for an authorized store and for a store with earlier boletos, opens the page, and hides it for a store with neither
+
+28/28 browser checks passed

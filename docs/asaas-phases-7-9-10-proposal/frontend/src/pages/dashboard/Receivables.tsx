@@ -18,7 +18,7 @@ import { useMerchantStore } from "@/hooks/useMerchantStore";
 import { cn } from "@/lib/utils";
 import { formatDay, formatMoney, stageLabel } from "@/lib/asaasOrderBoleto";
 import {
-  RECEIVABLE_INDICATORS, RECEIVABLE_STATUS_OPTIONS, confirmationLabel, parseReceivables, periodValid, receivableDay, receivableStatus, settlementLabel,
+  HISTORY_ONLY_NOTICE, RECEIVABLE_INDICATORS, RECEIVABLE_STATUS_OPTIONS, confirmationLabel, parseReceivables, periodValid, receivableDay, receivableStatus, settlementLabel,
   type ReceivableRow,
 } from "@/lib/asaasReceivables";
 
@@ -58,6 +58,8 @@ const Receivables = () => {
 
   const rows = view?.rows ?? [];
   const filtered = !!(search || status || from || to);
+  // Consultation of the history (no issue authorization): the list is shown, and no boleto action is offered.
+  const historyOnly = view?.mode !== "full";
   const actions = (row: ReceivableRow) => (
     <div className="flex flex-wrap gap-2 justify-end">
       {row.canShare && <AsaasBoletoShareButton orderId={row.orderId} compact />}
@@ -91,6 +93,9 @@ const Receivables = () => {
           </CardContent></Card>
         ) : (
           <>
+            {historyOnly && (
+              <div className="rounded-lg border bg-muted/50 p-4 text-sm text-muted-foreground" role="status" data-testid="asaas-receivables-history-only">{HISTORY_ONLY_NOTICE}</div>
+            )}
             <div className="grid gap-3 grid-cols-2 lg:grid-cols-3 xl:grid-cols-6" data-testid="asaas-receivables-indicators">
               {RECEIVABLE_INDICATORS.map(({ key, label, hint }) => {
                 const value = view?.indicators?.[key];
@@ -167,7 +172,7 @@ const Receivables = () => {
                           <TableRow>
                             <TableHead>Pedido</TableHead><TableHead>Comprador</TableHead><TableHead className="text-right">Valor</TableHead>
                             <TableHead>Vencimento</TableHead><TableHead>Situação</TableHead><TableHead>Confirmação</TableHead>
-                            <TableHead>Liquidação</TableHead><TableHead className="text-right">Ações</TableHead>
+                            <TableHead>Liquidação</TableHead>{!historyOnly && <TableHead className="text-right">Ações</TableHead>}
                           </TableRow>
                         </TableHeader>
                         <TableBody>
@@ -180,7 +185,7 @@ const Receivables = () => {
                               <TableCell>{badge(row)}</TableCell>
                               <TableCell className="whitespace-nowrap">{confirmationLabel(row)}</TableCell>
                               <TableCell className="whitespace-nowrap">{settlementLabel(row)}</TableCell>
-                              <TableCell>{actions(row)}</TableCell>
+                              {!historyOnly && <TableCell>{actions(row)}</TableCell>}
                             </TableRow>
                           ))}
                         </TableBody>
@@ -202,7 +207,7 @@ const Receivables = () => {
                             <span className="text-muted-foreground">Confirmação</span><span className="text-right">{confirmationLabel(row)}</span>
                             <span className="text-muted-foreground">Liquidação</span><span className="text-right">{settlementLabel(row)}</span>
                           </div>
-                          {actions(row)}
+                          {!historyOnly && actions(row)}
                         </div>
                       ))}
                     </div>

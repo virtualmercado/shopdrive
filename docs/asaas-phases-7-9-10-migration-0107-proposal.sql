@@ -5,7 +5,7 @@
 -- Somente leitura: cinco funcoes novas. Nenhuma tabela, coluna, gatilho, restricao, politica, privilegio padrao,
 -- funcao existente ou registro e criado, alterado ou removido. Nenhuma escrita em nenhuma tabela.
 --   _asaas_charge_stage                 situacao apresentada de uma cobranca (mesma regra do painel do pedido, 0106)
---   get_my_asaas_receivables_access     o lojista tem a secao Contas a Receber? (mesma autorizacao individual da 0104)
+--   get_my_asaas_receivables_access     o lojista tem a secao Contas a Receber? (autorizacao individual da 0104 ou cobrancas Asaas anteriores)
 --   get_my_asaas_receivables            cobrancas Asaas dos pedidos da propria loja: indicadores, busca, filtros, 50 por pagina
 --   admin_get_asaas_baas_overview       Master: subcontas, autorizacoes, notificacoes financeiras por subconta e saude
 --   admin_list_asaas_charges            Master: cobrancas com parecer de liberacao, 50 por pagina
@@ -48,10 +48,15 @@ $$;
 -- ----------------------------------------------------------------------------
 -- 3. FASE 7 - Contas a Receber do lojista
 -- ----------------------------------------------------------------------------
--- A secao existe para a loja com a autorizacao individual do Master (0104). Sem sessao ou sem autorizacao: falso.
+-- A secao existe para a loja com a autorizacao individual do Master (0104) OU com cobrancas Asaas anteriores em
+-- pedidos proprios. Retirar a autorizacao de emissao nao oculta o historico financeiro e nao libera emissao: a
+-- emissao, o painel do pedido, o cancelamento e o estorno continuam decididos pelas funcoes das 0104 e 0106, sem
+-- alteracao. Sem sessao, ou sem autorizacao e sem cobranca: falso.
 CREATE FUNCTION public.get_my_asaas_receivables_access() RETURNS boolean
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog', 'public', 'pg_temp' AS $$
-  SELECT auth.uid() IS NOT NULL AND coalesce(public._asaas_merchant_charge_issue_enabled(auth.uid()), false);
+  SELECT auth.uid() IS NOT NULL AND (coalesce(public._asaas_merchant_charge_issue_enabled(auth.uid()), false)
+    OR EXISTS (SELECT 1 FROM public.store_charges c JOIN public.orders o ON o.id = c.order_id AND o.store_owner_id = auth.uid()
+               WHERE c.store_id = auth.uid() AND c.environment = 'sandbox'));
 $$;
 
 -- Cobrancas Asaas dos pedidos de venda da propria loja. A loja e sempre a sessao: nenhum identificador de loja e
@@ -60,11 +65,17 @@ $$;
 --   p_from, p_to: periodo pelo vencimento do boleto. p_search: numero do pedido ou nome do comprador.
 -- Valores: pendente, vencido e cancelado pelo valor emitido; confirmado e liquidado pelo valor pago; estornado
 -- pelo valor devolvido. O total geral e a soma do valor emitido das cobrancas filtradas.
+-- mode: 'full' para a loja autorizada; 'history' para a loja sem autorizacao de emissao que possui cobrancas
+-- anteriores: somente consulta, com canCancel, canRefund e canShare sempre falsos (o painel do pedido da 0106
+-- permanece fechado para ela).
 CREATE FUNCTION public.get_my_asaas_receivables(p_search text, p_status text, p_from date, p_to date, p_page integer)
 RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog', 'public', 'pg_temp' AS $$
-DECLARE v_uid uuid := auth.uid(); v_search text; v_page integer; v_result jsonb;
+DECLARE v_uid uuid := auth.uid(); v_search text; v_page integer; v_result jsonb; v_full boolean;
 BEGIN
-  IF v_uid IS NULL OR NOT coalesce(public._asaas_merchant_charge_issue_enabled(v_uid), false) THEN
+  IF v_uid IS NULL THEN RETURN jsonb_build_object('available', false); END IF;
+  v_full := coalesce(public._asaas_merchant_charge_issue_enabled(v_uid), false);
+  IF NOT v_full AND NOT EXISTS (SELECT 1 FROM public.store_charges c JOIN public.orders o ON o.id = c.order_id AND o.store_owner_id = v_uid
+                                WHERE c.store_id = v_uid AND c.environment = 'sandbox') THEN
     RETURN jsonb_build_object('available', false);
   END IF;
   IF p_status IS NOT NULL AND p_status NOT IN ('pending', 'overdue', 'confirmed', 'settled', 'cancelled', 'refunded', 'in_progress') THEN
@@ -107,7 +118,7 @@ BEGIN
            public._asaas_charge_released(f.id) AS released
     FROM filtered f ORDER BY f.original_due_date DESC, f.created_at DESC, f.id LIMIT 50 OFFSET (v_page - 1) * 50
   )
-  SELECT jsonb_build_object('available', true, 'state', 'listed', 'page', v_page, 'pageSize', 50,
+  SELECT jsonb_build_object('available', true, 'state', 'listed', 'mode', CASE WHEN v_full THEN 'full' ELSE 'history' END, 'page', v_page, 'pageSize', 50,
     'indicators', (SELECT jsonb_object_agg(s.bucket, jsonb_build_object('count', coalesce(a.n, 0), 'amount', to_char(coalesce(a.total, 0), 'FM99999999990.00')))
                    FROM unnest(ARRAY['pending', 'overdue', 'confirmed', 'settled', 'cancelled', 'refunded', 'in_progress']) s(bucket)
                    LEFT JOIN (SELECT bucket, count(*) AS n, sum(amount) AS total FROM valued GROUP BY bucket) a ON a.bucket = s.bucket),
@@ -118,10 +129,10 @@ BEGIN
         'paidValue', CASE WHEN p.paid_value IS NOT NULL THEN to_char(p.paid_value, 'FM99999990.00') END,
         'confirmedAt', p.confirmed_at, 'settledAt', p.settled_at, 'cancelledAt', p.cancelled_at, 'refundedAt', p.refunded_at,
         'orderSync', p.order_sync_status, 'released', p.released, 'operationOpen', p.op_open,
-        'canCancel', p.reservation_state = 'linked' AND p.status IN ('pending', 'viewed', 'overdue') AND NOT p.op_open AND NOT p.released,
-        'canRefund', p.reservation_state = 'linked' AND p.status = 'settled' AND p.refunded_value IS NULL AND NOT p.op_open,
+        'canCancel', v_full AND p.reservation_state = 'linked' AND p.status IN ('pending', 'viewed', 'overdue') AND NOT p.op_open AND NOT p.released,
+        'canRefund', v_full AND p.reservation_state = 'linked' AND p.status = 'settled' AND p.refunded_value IS NULL AND NOT p.op_open,
         -- Compartilhamento: somente boleto vinculado, nao pago, nao cancelado e nao estornado, com link e linha digitavel.
-        'canShare', p.reservation_state = 'linked' AND p.status IN ('pending', 'viewed', 'overdue')
+        'canShare', v_full AND p.reservation_state = 'linked' AND p.status IN ('pending', 'viewed', 'overdue')
                     AND coalesce(p.bank_slip_url, p.invoice_url) IS NOT NULL AND p.identification_field IS NOT NULL)
         ORDER BY p.original_due_date DESC, p.created_at DESC, p.id) FROM page p), '[]'::jsonb))
   INTO v_result;
